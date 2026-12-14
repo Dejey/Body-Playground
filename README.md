@@ -4,6 +4,10 @@ Your webcam turns you into a little 3D figure in a physics playground. Swing you
 
 ![Start screen](art/start_screen.png)
 
+### ▶ [Play it now: dejey.github.io/Body-Playground](https://dejey.github.io/Body-Playground/)
+
+Open the link, allow your camera, and stand back so it can see your whole body. No download needed.
+
 ## Play
 
 The game is one file, `index.html`. Browsers only let a page use the camera over `http://localhost` or `https`, so open it through a local server instead of double-clicking it:
