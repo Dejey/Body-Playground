@@ -1,0 +1,6 @@
+# Built zips get attached to GitHub Releases, not stored in the repo.
+releases/
+# Scratch copies and logs from local testing.
+next/
+*.log
+__pycache__/

@@ -1,0 +1,44 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  html,body { margin:0; width:630px; height:500px; overflow:hidden; }
+  body {
+    background: radial-gradient(120% 90% at 30% 20%, #1b2338 0%, #121622 55%, #0b0d12 100%);
+    font-family: "Segoe UI", system-ui, sans-serif; color:#eef2ff;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    position:relative;
+  }
+  .floor {
+    position:absolute; bottom:0; left:0; right:0; height:150px;
+    background:
+      repeating-linear-gradient(90deg, rgba(79,124,255,.12) 0 1px, transparent 1px 45px),
+      repeating-linear-gradient(0deg, rgba(79,124,255,.12) 0 1px, transparent 1px 34px),
+      linear-gradient(180deg, transparent, rgba(79,124,255,.08));
+    transform: perspective(300px) rotateX(45deg); transform-origin: bottom;
+  }
+  .guy { position:relative; margin-bottom:18px; filter: drop-shadow(0 12px 26px rgba(0,0,0,.55)); }
+  h1 { margin:0; font-size:54px; font-weight:800; letter-spacing:.01em;
+       text-shadow: 0 3px 16px rgba(0,0,0,.6); z-index:2; }
+  h1 .b { color:#8fb0ff; }
+  .tag { margin-top:8px; font-size:20px; opacity:.85; z-index:2; }
+  .ver { position:absolute; bottom:12px; right:16px; font-size:13px; opacity:.45; }
+</style></head><body>
+  <div class="floor"></div>
+  <div class="guy">
+    <svg width="190" height="190" viewBox="0 0 64 64">
+      <defs>
+        <radialGradient id="h1" cx="0.62" cy="0.3" r="0.9">
+          <stop offset="0" stop-color="#dbe6ff"/><stop offset="0.45" stop-color="#8fb0ff"/><stop offset="1" stop-color="#5470c2"/>
+        </radialGradient>
+        <radialGradient id="b1" cx="0.6" cy="0.15" r="1.1">
+          <stop offset="0" stop-color="#6f95ff"/><stop offset="1" stop-color="#3a5cc4"/>
+        </radialGradient>
+      </defs>
+      <path d="M13 64 Q13 45 32 45 Q51 45 51 64 Z" fill="url(#b1)"/>
+      <circle cx="32" cy="26.5" r="17" fill="url(#h1)"/>
+      <ellipse cx="38.5" cy="19.5" rx="4.6" ry="3.2" fill="#eef4ff" opacity="0.55" transform="rotate(-24 38.5 19.5)"/>
+    </svg>
+  </div>
+  <h1>BODY <span class="b">PLAYGROUND</span></h1>
+  <div class="tag">your webcam. your body. real physics.</div>
+  <div class="ver">v2.3</div>
+</body></html>

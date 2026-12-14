@@ -1,0 +1,4564 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Body Playground</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#121622" />
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #0b0d12; height: 100%; }
+  #game-canvas { display: block; width: 100vw; height: 100vh; }
+
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 16px 20px; pointer-events: none;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: #eef2ff; text-shadow: 0 1px 4px rgba(0,0,0,.7);
+  }
+  #hud .panel { pointer-events: auto; }
+  #score-box { font-size: 28px; font-weight: 700; }
+  #status { font-size: 14px; opacity: .85; margin-top: 4px; max-width: 360px; }
+  #map-name { font-size: 14px; font-weight: 600; margin-top: 8px; color: #b9c8ff; }
+  #keys-hint { font-size: 12px; opacity: .55; margin-top: 3px; }
+  #version-tag { font-size: 11px; opacity: .5; margin-top: 2px; }
+  #version-boot { margin-top: 6px; font-size: 12px; opacity: .45; }
+
+  #map-toast {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(.96);
+    padding: 14px 26px; border-radius: 12px; z-index: 16; pointer-events: none;
+    background: rgba(14,18,30,.9); border: 1px solid rgba(255,255,255,.14);
+    color: #eef2ff; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 18px; font-weight: 600; text-align: center;
+    box-shadow: 0 10px 34px rgba(0,0,0,.55);
+    opacity: 0; transition: opacity .25s ease, transform .25s ease;
+  }
+  #map-toast.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  #reset-btn, #clear-btn, #avatar-btn, #walk-btn, #stop-btn, #jump-btn {
+    pointer-events: auto; cursor: pointer;
+    background: #4f7cff; color: white; border: none; border-radius: 8px;
+    padding: 10px 16px; font-size: 14px; font-weight: 600;
+    box-shadow: 0 2px 10px rgba(0,0,0,.35);
+  }
+  #reset-btn:hover { background: #6b91ff; }
+  #clear-btn, #avatar-btn, #walk-btn, #stop-btn, #jump-btn { background: #3a4362; }
+  #clear-btn:hover, #avatar-btn:hover, #walk-btn:hover, #stop-btn:hover, #jump-btn:hover { background: #4b5680; }
+  #stop-btn, #jump-btn { font-size: 12px; padding: 8px 14px; }
+  #jump-btn.on { background: #39d98a; color: #0c2418; }
+  #walk-btn.pinching { background: #39d98a; color: #0c2418; }
+  #insert-btn, #voice-btn, #stream-btn, #face-btn, #hide-btn, #paint-btn {
+    pointer-events: auto; cursor: pointer;
+    background: #3a4362; color: white; border: none; border-radius: 8px;
+    padding: 10px 16px; font-size: 14px; font-weight: 600;
+    box-shadow: 0 2px 10px rgba(0,0,0,.35);
+  }
+  #insert-btn:hover, #voice-btn:hover, #stream-btn:hover, #face-btn:hover, #hide-btn:hover, #paint-btn:hover { background: #4b5680; }
+  #face-btn.on { background: #39d98a; color: #0c2418; }
+  #voice-btn.live { background: #39d98a; color: #0c2418; }
+
+  #cam-wrap {
+    position: fixed; right: 16px; bottom: 16px;
+    width: 220px; height: 165px;
+    border-radius: 10px; overflow: hidden;
+    border: 2px solid rgba(255,255,255,.25);
+    box-shadow: 0 4px 18px rgba(0,0,0,.5);
+    background: #000;
+  }
+  #cam-video { position: absolute; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); opacity: 0; }
+  #cam-overlay { position: absolute; width: 100%; height: 100%; }
+  #cam-label {
+    position: absolute; bottom: 4px; left: 6px; font-size: 11px;
+    color: #cdd6ff; font-family: system-ui, sans-serif; text-shadow: 0 1px 3px #000;
+  }
+
+  #custom-panel, .side-panel {
+    position: fixed; left: 20px; top: 96px; width: 258px; z-index: 15;
+    display: none; padding: 14px 15px 15px;
+    background: rgba(14,18,30,.93); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,.13); border-radius: 12px;
+    box-shadow: 0 10px 34px rgba(0,0,0,.55);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 13px; color: #eef2ff;
+    max-height: calc(100vh - 190px); overflow-y: auto;
+  }
+  #custom-panel.open, .side-panel.open { display: block; }
+  .cp-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 15px; }
+  #cp-close {
+    cursor: pointer; background: none; border: none; color: #8b95b5;
+    font-size: 16px; line-height: 1; padding: 2px 4px;
+  }
+  #cp-close:hover { color: #fff; }
+  .cp-label {
+    text-transform: uppercase; letter-spacing: .07em; font-size: 10px;
+    opacity: .55; margin: 14px 0 7px; font-weight: 600;
+  }
+  .cp-hats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .cp-hat {
+    cursor: pointer; background: #222a3e; color: #cdd6ff;
+    border: 1px solid transparent; border-radius: 8px;
+    padding: 7px 3px; font-size: 11px; text-align: center;
+    font-family: inherit;
+  }
+  .cp-hat:hover { background: #2d374f; }
+  .cp-hat.active { background: #31406b; border-color: #4f7cff; color: #fff; }
+  .cp-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .cp-sw {
+    width: 25px; height: 25px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(0,0,0,.35);
+    padding: 0;
+  }
+  .cp-sw:hover { transform: scale(1.08); }
+  .cp-sw.active { border-color: #fff; }
+  .cp-pick {
+    width: 25px; height: 25px; padding: 0; cursor: pointer;
+    background: none; border: 1px dashed rgba(255,255,255,.35); border-radius: 50%;
+  }
+  .cp-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+  #cp-opacity { flex: 1; accent-color: #4f7cff; }
+  #cp-reset {
+    margin-top: 14px; width: 100%; cursor: pointer; font-family: inherit;
+    background: #3a4362; color: #dbe2ff; border: none; border-radius: 8px;
+    padding: 9px; font-size: 12px; font-weight: 600;
+  }
+  #cp-reset:hover { background: #4b5680; }
+  .fp-faces { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 10px; }
+  .fp-faces button { position: relative; }
+  .fp-faces button.drawn::after { content: ""; position: absolute; top: 4px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: #39d98a; }
+  .fp-check { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12px; cursor: pointer; }
+  .fp-wrap { position: relative; width: 228px; height: 228px; margin: 10px auto 0; border-radius: 14px; overflow: hidden; }
+  .fp-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #fp-paint { cursor: crosshair; touch-action: none; }
+  .fp-colors { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; align-items: center; }
+  .fp-sw { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+  .fp-sw.active { border-color: #fff; box-shadow: 0 0 0 2px #4f7cff; }
+  #fp-color { width: 28px; height: 24px; padding: 0; border: none; background: none; cursor: pointer; }
+  .cp-hint { margin-top: 10px; font-size: 11px; opacity: .5; text-align: center; }
+
+  /* --- v2.4 panels: Insert, Voice, Stream --- */
+  .sp-close {
+    cursor: pointer; background: none; border: none; color: #8b95b5;
+    font-size: 16px; line-height: 1; padding: 2px 4px;
+  }
+  .sp-close:hover { color: #fff; }
+  .sp-btn {
+    display: block; width: 100%; margin-top: 8px; cursor: pointer; font-family: inherit;
+    background: #3a4362; color: #dbe2ff; border: none; border-radius: 8px; box-sizing: border-box;
+    padding: 9px; font-size: 12px; font-weight: 600; text-align: center;
+  }
+  .sp-btn:hover { background: #4b5680; }
+  .sp-btn.primary { background: #4f7cff; color: #fff; }
+  .sp-btn.primary:hover { background: #6b91ff; }
+  .sp-btn.on { background: #39d98a; color: #0c2418; }
+  .sp-btn.small { width: auto; margin-top: 0; padding: 8px 12px; flex: none; }
+  .sp-input {
+    width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,.16); background: #141a2a; color: #eef2ff;
+    font: inherit; font-size: 13px;
+  }
+  .sp-input:focus { outline: none; border-color: #4f7cff; }
+  .seg { display: flex; gap: 4px; }
+  .seg button {
+    flex: 1; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600;
+    padding: 7px 4px; border-radius: 7px; border: 1px solid transparent;
+    background: #222a3e; color: #cdd6ff;
+  }
+  .seg button:hover { background: #2d374f; }
+  .seg button.active { background: #31406b; border-color: #4f7cff; color: #fff; }
+  .ins-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .ins-item {
+    position: relative; cursor: pointer; font-family: inherit; text-align: left;
+    background: #222a3e; color: #dbe2ff; border: 1px solid transparent; border-radius: 8px;
+    padding: 8px; font-size: 12px; font-weight: 600;
+  }
+  .ins-item:hover { background: #2d374f; }
+  .ins-item.active { border-color: #4f7cff; background: #31406b; }
+  .ins-item .key { position: absolute; right: 7px; top: 6px; font-size: 10px; opacity: .45; font-weight: 700; }
+  .ins-thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .ins-thumb {
+    position: relative; aspect-ratio: 1; cursor: pointer; border-radius: 8px; padding: 0;
+    border: 1px solid rgba(255,255,255,.14); background: #141a2a center / contain no-repeat;
+  }
+  .ins-thumb:hover { border-color: #4f7cff; }
+  .ins-thumb .x {
+    position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%;
+    background: #3a4362; color: #fff; font-size: 12px; line-height: 18px; text-align: center;
+  }
+  .ins-thumb .x:hover { background: #e23b3b; }
+  .ins-empty { grid-column: 1 / -1; font-size: 11px; opacity: .5; }
+  .vc-meter { height: 6px; border-radius: 3px; background: #141a2a; margin-top: 7px; overflow: hidden; }
+  #vc-meter-fill { height: 100%; width: 0%; background: #39d98a; }
+  .vc-code-big { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .vc-code-big b { font-size: 22px; letter-spacing: .12em; color: #fff; }
+  .vc-player { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+  .vc-player .dot { width: 8px; height: 8px; border-radius: 50%; background: #39d98a; flex: none; }
+  .vc-player .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vc-player .lv { width: 44px; height: 5px; border-radius: 3px; background: #141a2a; overflow: hidden; flex: none; }
+  .vc-player .lv i { display: block; height: 100%; width: 0%; background: #39d98a; }
+  .vc-player button { padding: 4px 8px; font-size: 11px; }
+  .st-howto { margin-top: 12px; font-size: 11.5px; line-height: 1.5; opacity: .78; }
+  .st-howto b { color: #fff; }
+  .st-howto ol { margin: 6px 0 8px; padding-left: 18px; }
+  .st-howto code { font-size: 10.5px; background: #141a2a; padding: 1px 4px; border-radius: 4px; }
+  #st-link { word-break: break-all; font-size: 11px; opacity: .7; margin-top: 6px; display: none; user-select: all; }
+  /* Clean view: nothing but the playground, for capturing as a webcam. */
+  body.clean #hud, body.clean #cam-wrap, body.clean #map-toast,
+  body.clean #custom-panel, body.clean .side-panel { display: none !important; }
+  html.bg-transparent, html.bg-transparent body { background: transparent !important; }
+  body.placing #game-canvas { cursor: crosshair; }
+
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 10px;
+    background: #0b0d12; color: #eef2ff; font-family: system-ui, sans-serif; z-index: 20;
+  }
+  #loading .spinner {
+    width: 36px; height: 36px; border-radius: 50%;
+    border: 4px solid rgba(255,255,255,.2); border-top-color: #4f7cff;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loading button {
+    margin-top: 8px; cursor: pointer; background: #4f7cff; color: #fff; border: none;
+    border-radius: 8px; padding: 12px 20px; font-size: 15px; font-weight: 600;
+  }
+  #err { color: #ff8a8a; max-width: 480px; text-align: center; font-size: 13px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <div id="loading-text">Loading pose model...</div>
+  <div id="err"></div>
+  <button id="start-btn" style="display:none">Allow Camera &amp; Start</button>
+  <div id="version-boot">v2.4</div>
+</div>
+
+<canvas id="game-canvas"></canvas>
+
+<div id="hud">
+  <div class="panel">
+    <div id="score-box">Pins: 0 / 10</div>
+    <div id="status">Stand back so your whole body is in the camera, then swing at the pins.</div>
+    <div id="map-name">Map 1/8: Bowling — press M</div>
+    <div id="keys-hint">K avatar &middot; I insert &middot; V multiplayer &middot; F facecam &middot; P face paint &middot; E switch face &middot; H hide buttons &middot; M map</div>
+    <div id="version-tag">v2.4</div>
+  </div>
+  <div class="panel" style="display:flex; flex-direction:column; gap:8px;">
+    <button id="reset-btn">Reset Map</button>
+    <button id="clear-btn">Clear Objects</button>
+    <button id="avatar-btn">Avatar (K)</button>
+    <button id="insert-btn">Insert (I)</button>
+    <button id="voice-btn">Multiplayer (V)</button>
+    <button id="stream-btn">Stream</button>
+    <button id="face-btn">Facecam (F)</button>
+    <button id="paint-btn">Face paint (P)</button>
+    <button id="hide-btn" title="H or Esc brings it back">Hide UI (H)</button>
+    <button id="walk-btn">Walk: Free (W)</button>
+    <button id="jump-btn">Jumps: Off</button>
+    <button id="stop-btn">On stop: Recenter</button>
+  </div>
+</div>
+
+<div id="map-toast"></div>
+
+<div id="custom-panel">
+  <div class="cp-head"><span>Avatar</span><button id="cp-close" title="Close (K)">&#10005;</button></div>
+
+  <div class="cp-label">Hat</div>
+  <div class="cp-hats" id="cp-hats"></div>
+
+  <div class="cp-label">Hat color</div>
+  <div class="cp-swatches" id="cp-hat-colors"></div>
+
+  <div class="cp-label">Skin</div>
+  <div class="cp-swatches" id="cp-skins"></div>
+
+  <div class="cp-label">Body</div>
+  <div class="cp-swatches" id="cp-bodies"></div>
+
+  <div class="cp-row"><span>Solidity</span><input type="range" id="cp-opacity" min="25" max="100" step="5" /></div>
+
+  <button id="cp-reset">Reset look</button>
+  <div class="cp-hint">Press K or Esc to close</div>
+</div>
+
+<div id="paint-panel" class="side-panel">
+  <div class="cp-head"><span>Face paint</span><button class="sp-close" data-close="paint-panel" title="Close (P)">&#10005;</button></div>
+  <div class="cp-hint" style="margin-top:6px">Draw on your avatar's face. The faint dots are its eyes and mouth.</div>
+  <div class="seg fp-faces" id="fp-faces"></div>
+  <div class="fp-wrap" id="fp-wrap"><canvas id="fp-guide" width="256" height="256"></canvas></div>
+  <div class="fp-colors" id="fp-colors"><input type="color" id="fp-color" value="#ff3b7a" title="Any colour" /></div>
+  <div class="cp-row"><span>Brush</span><div class="seg" id="fp-size" style="width:150px"><button data-v="3">S</button><button data-v="7">M</button><button data-v="14">L</button></div></div>
+  <div class="cp-row" style="gap:6px"><button class="sp-btn" id="fp-erase" style="margin-top:0">Eraser</button><button class="sp-btn" id="fp-undo" style="margin-top:0">Undo</button><button class="sp-btn" id="fp-clear" style="margin-top:0">Clear</button></div>
+  <label class="fp-check"><input type="checkbox" id="fp-plain" /> Hide the normal eyes &amp; mouth on this face</label>
+  <div class="cp-hint">Switch faces while you play: <b>E</b> for the next one, or <b>Shift + 1&ndash;6</b>. Friends in your multiplayer room see it too.</div>
+</div>
+
+<div id="insert-panel" class="side-panel">
+  <div class="cp-head"><span>Insert</span><button class="sp-close" data-close="insert-panel" title="Close (I)">&#10005;</button></div>
+  <div class="cp-label">Drop something in</div>
+  <div class="ins-grid" id="ins-items"></div>
+  <div class="cp-row"><span>Size</span>
+    <div class="seg" id="ins-size" style="width:150px"><button data-v="0.7">S</button><button data-v="1">M</button><button data-v="1.6">L</button></div>
+  </div>
+  <div class="cp-label">Your pictures</div>
+  <div class="ins-thumbs" id="ins-thumbs"></div>
+  <label class="sp-btn" for="ins-upload">Upload a picture&hellip;</label>
+  <input type="file" id="ins-upload" accept="image/*" multiple hidden />
+  <div class="cp-label">Sign</div>
+  <div class="cp-row" style="margin-top:0"><input id="ins-text" class="sp-input" maxlength="24" placeholder="Type a word or a name&hellip;" /><button class="sp-btn small" id="ins-text-add">Add</button></div>
+  <button class="sp-btn" id="ins-undo">Undo last (Ctrl+Z)</button>
+  <div class="cp-hint">Click the floor to drop more of the last thing you picked. Keys 1&ndash;8 drop items with this panel closed.</div>
+</div>
+
+<div id="voice-panel" class="side-panel">
+  <div class="cp-head"><span>Multiplayer &amp; voice</span><button class="sp-close" data-close="voice-panel" title="Close (V)">&#10005;</button></div>
+  <div class="cp-label">Your name</div>
+  <input id="vc-name" class="sp-input" maxlength="16" />
+  <div class="cp-label">Talking</div>
+  <button class="sp-btn" id="vc-talk">Mouth moves when I talk: Off (T)</button>
+  <div class="vc-meter"><div id="vc-meter-fill"></div></div>
+  <div class="cp-label">Play together</div>
+  <div id="vc-lobby">
+    <button class="sp-btn primary" id="vc-create">Create a room</button>
+    <div class="cp-row"><input id="vc-code" class="sp-input" maxlength="5" placeholder="Friend's code" style="text-transform:uppercase" /><button class="sp-btn small" id="vc-join">Join</button></div>
+  </div>
+  <div id="vc-room" hidden>
+    <div class="vc-code-big"><span>Room <b id="vc-code-show"></b></span><button class="sp-btn small" id="vc-code-copy">Copy</button></div>
+    <div id="vc-players"></div>
+    <div class="cp-row"><button class="sp-btn" id="vc-mute" style="margin-top:0">Mute my mic</button><button class="sp-btn" id="vc-leave" style="margin-top:0">Leave</button></div>
+  </div>
+  <div id="vc-status" class="cp-hint" style="opacity:.8"></div>
+  <div class="cp-hint">Friends need Body Playground open on their own computer. Voice goes straight between your computers (so players in a room can see each other's IP address); the code is matched by the free PeerJS server.</div>
+</div>
+
+<div id="stream-panel" class="side-panel">
+  <div class="cp-head"><span>Stream / Webcam</span><button class="sp-close" data-close="stream-panel" title="Close">&#10005;</button></div>
+  <div class="cp-label">Background</div>
+  <div class="seg" id="st-bg"><button data-v="scene">Scene</button><button data-v="green">Green</button><button data-v="transparent">Clear</button></div>
+  <div class="cp-label">Camera</div>
+  <div class="seg" id="st-cam"><button data-v="full">Room</button><button data-v="follow">Follow</button><button data-v="close">Close-up</button><button data-v="face">Face</button></div>
+  <button class="sp-btn primary" id="st-clean">Hide all buttons (H)</button>
+  <button class="sp-btn" id="st-copy">Copy OBS link</button>
+  <div id="st-link"></div>
+  <div class="st-howto">
+    <b>Use it as your webcam</b>
+    <ol>
+      <li>Pick <b>Green</b>, then <b>Hide all buttons</b>. Press <b>H</b> or <b>Esc</b> to bring them back.</li>
+      <li>In OBS, add a <b>Window Capture</b> of this window and give it a <b>Chroma Key</b> filter.</li>
+      <li>Click <b>Start Virtual Camera</b> in OBS. Discord, Zoom, Meet and the rest can now pick <b>OBS Virtual Camera</b> as your webcam.</li>
+    </ol>
+    <b>See-through instead of green:</b> pick <b>Clear</b>, copy the OBS link, and add it as a <b>Browser</b> source (1280&times;720). OBS has to be started with <code>--enable-media-stream</code> before a browser source may use your camera.
+  </div>
+</div>
+
+<div id="cam-wrap">
+  <video id="cam-video" autoplay playsinline muted></video>
+  <canvas id="cam-overlay"></canvas>
+  <div id="cam-label">you (tracked)</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.1/build/three.module.js",
+    "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/+esm"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import * as CANNON from "cannon-es";
+import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+// ---------------------------------------------------------------------------
+// DOM
+// ---------------------------------------------------------------------------
+const loadingEl = document.getElementById("loading");
+const loadingText = document.getElementById("loading-text");
+const errEl = document.getElementById("err");
+const startBtn = document.getElementById("start-btn");
+const statusEl = document.getElementById("status");
+const scoreBox = document.getElementById("score-box");
+const resetBtn = document.getElementById("reset-btn");
+const clearBtn = document.getElementById("clear-btn");
+const video = document.getElementById("cam-video");
+const camOverlay = document.getElementById("cam-overlay");
+const camCtx = camOverlay.getContext("2d");
+const gameCanvas = document.getElementById("game-canvas");
+
+// ---------------------------------------------------------------------------
+// MediaPipe pose landmark topology
+// ---------------------------------------------------------------------------
+const L = {
+  NOSE: 0, L_EYE: 2, R_EYE: 5, L_EAR: 7, R_EAR: 8,
+  L_SHOULDER: 11, R_SHOULDER: 12, L_ELBOW: 13, R_ELBOW: 14,
+  L_WRIST: 15, R_WRIST: 16, L_HIP: 23, R_HIP: 24,
+  L_KNEE: 25, R_KNEE: 26, L_ANKLE: 27, R_ANKLE: 28,
+  L_HEEL: 29, R_HEEL: 30, L_FOOT: 31, R_FOOT: 32,
+  L_INDEX: 19, R_INDEX: 20, L_THUMB: 21, R_THUMB: 22,
+  L_PINKY: 17, R_PINKY: 18,
+};
+
+// ---------------------------------------------------------------------------
+// Pinch-to-walk. Declared here because the HUD button reads it while it builds.
+// Pinch thumb to index and the avatar follows you around the room; let go and
+// it stays where you left it.
+// ---------------------------------------------------------------------------
+const WALK_KEY = "bodyPlaygroundWalk";
+const WALK_FRAME_WIDTH = 3.7;    // metres the camera frame spans, roughly
+const WALK_REF_DISTANCE = 2.5;   // how far back you usually stand
+const WALK_SMOOTH = 0.3;
+const WALK_LIMIT_X = 3.4;
+const WALK_LIMIT_Z_NEAR = 2.2;
+const WALK_LIMIT_Z_FAR = -3.0;
+
+// "off" | "free" (the avatar just follows you around the room)
+const WALK_MODES = ["off", "free"];
+let walkMode = "free";
+
+// What happens when you switch walking off: snap back to the middle of the
+// arena, or stay standing wherever you walked to.
+const STOP_KEY = "bodyPlaygroundWalkStop";
+let stayOnStop = false;
+try { stayOnStop = localStorage.getItem(STOP_KEY) === "1"; } catch (e) { /* private mode */ }
+
+// Jumps off = feet are pinned to the floor, which is what stops the avatar
+// drifting upward. Turning jumps on lifts that pin, so vertical movement shows
+// through — at the cost of the levitation guard.
+const JUMP_KEY = "bodyPlaygroundJumps";
+const JUMP_MAX = 1.2;    // metres; nobody jumps higher than this, so cap glitches
+const JUMP_GAIN = 1.3;   // 1 = your true jump height; a little extra by request
+// The hip's offset from the image centre, divided by your apparent body span,
+// is a camera invariant: walking toward or away from the camera scales both
+// identically, so the ratio moves only when you actually rise or sink. That
+// replaces the old size-steadiness heuristic, whose gate tripped on the
+// crouch-and-launch of a real jump and suppressed exactly what it should
+// have shown.
+const JUMP_TAU_FAST = 0.65;   // s; fast baseline: grounded display, absorbs drift
+const JUMP_TAU_SLOW = 3.3;    // s; slow baseline following rises (standing anchor)
+const JUMP_TAU_SAG = 33;      // s; slow baseline sagging toward a crouch or sit
+const JUMP_TAU_SETTLE = 0.16; // s; every baseline while absorbing furniture
+const JUMP_TAU_VEL = 0.033;   // s; rise-velocity smoothing
+const JUMP_TAKEOFF = 0.06;    // m above the slow baseline before a jump can arm
+const JUMP_MIN_VEL = 0.7;     // m/s; jumps launch at 2-3, residual drift ~0.2
+const JUMP_SURE = 0.14;       // m; this high arms even if the tracker smeared the launch
+const JUMP_TOGETHER = 0.5;    // shoulders must rise at least this share of the hip rise
+const JUMP_HY_DROP = 0.02;    // the hip must also rise in raw pixels (kills lean fakes)
+const JUMP_DIST_RATE = 0.25;  // /s; no arming while apparent distance is changing
+const JUMP_VIS_MIN = 0.45;    // torso visibility needed to arm — lenient enough
+                              // that brushing the frame edge mid-launch still counts
+const JUMP_LAND = 0.04;       // m; below this = landed
+const JUMP_FALL_VEL = -0.5;   // m/s; descending this fast marks "falling"
+const JUMP_LAND_VEL = -0.1;   // m/s; falling then slowing near the ground = landed
+const JUMP_LAND_NEAR = 0.12;  // m; "near the ground" for that velocity landing
+const JUMP_FLIGHT_MAX = 1.0;  // s; longer than gravity allows = you stood on furniture
+const JUMP_DOWN_BIG = -0.15;  // m; this far below baseline, legs extended...
+const JUMP_DOWN_SUSTAIN = 2;  // ...for this long = stepped down; re-anchor fast
+const JUMP_VEL_MAX = 4.5;     // m/s; no human launches faster — a camera bump does
+const JUMP_RISE_MIN = 2;      // consecutive rising frames before any arm
+const JUMP_RISE_STEP = 0.008; // m/frame that counts as "rising"
+const JUMP_LEG_STAND = 0.9;   // legs count as extended above this share of your own
+                              // standing length. Truly standing on lower ground is
+                              // ~1.0; any crouch deep enough to trip DOWN_BIG
+                              // shortens the legs by that same 0.15+ m (<= ~0.83).
+const JUMP_LEG_DECAY = 0.005; // m/s decay of the standing-leg reference
+// Phase-advance of the DISPLAYED lift, cancelling camera + inference latency
+// (~100 ms): showing lift + v*L is showing where you will be L seconds from
+// now — which is where you actually are. Airborne it uses the exact ballistic
+// form lift + v*L - g/2*L^2 = lift(t+L); grounded it engages only for
+// launch-fast rises so a quick lean or stand-up is not amplified.
+const JUMP_LEAD = 0.09;             // s
+const JUMP_LEAD_BALLISTIC = 0.5 * 9.81 * JUMP_LEAD * JUMP_LEAD;
+const JUMP_LEAD_GROUND_VEL = 1.2;   // m/s; grounded lead needs launch speed
+const JUMP_LEAD_VEL_MAX = 3.5;      // m/s; a glitch spike must not catapult it
+const kOf = (dt, tau) => 1 - Math.exp(-dt / tau);   // dt-true EMA gain
+let jumpsEnabled = false;
+try { jumpsEnabled = localStorage.getItem(JUMP_KEY) === "1"; } catch (e) { /* private mode */ }
+let pinching = false;
+let walkRef = null;              // where you were when the pinch started
+let walkBase = { x: 0, z: 0 };   // offset accumulated from earlier pinches
+let walkX = 0, walkZ = 0;
+try {
+  const saved = localStorage.getItem(WALK_KEY);
+  if (saved && WALK_MODES.includes(saved)) walkMode = saved;
+} catch (e) { /* private mode */ }
+
+const POSE_CONNECTIONS = [
+  [L.L_SHOULDER, L.R_SHOULDER], [L.L_SHOULDER, L.L_ELBOW], [L.L_ELBOW, L.L_WRIST],
+  [L.R_SHOULDER, L.R_ELBOW], [L.R_ELBOW, L.R_WRIST],
+  [L.L_SHOULDER, L.L_HIP], [L.R_SHOULDER, L.R_HIP], [L.L_HIP, L.R_HIP],
+  [L.L_HIP, L.L_KNEE], [L.L_KNEE, L.L_ANKLE],
+  [L.R_HIP, L.R_KNEE], [L.R_KNEE, L.R_ANKLE],
+  [L.L_ANKLE, L.L_HEEL], [L.L_HEEL, L.L_FOOT], [L.L_ANKLE, L.L_FOOT],
+  [L.R_ANKLE, L.R_HEEL], [L.R_HEEL, L.R_FOOT], [L.R_ANKLE, L.R_FOOT],
+  [L.NOSE, L.L_EYE], [L.NOSE, L.R_EYE],
+];
+
+const SEGMENTS = [
+  { name: "torso", a: null, b: null, thickness: 0.34, kind: "torso" },
+  { name: "lUpperArm", a: L.L_SHOULDER, b: L.L_ELBOW, thickness: 0.11 },
+  { name: "lForearm", a: L.L_ELBOW, b: L.L_WRIST, thickness: 0.09 },
+  { name: "rUpperArm", a: L.R_SHOULDER, b: L.R_ELBOW, thickness: 0.11 },
+  { name: "rForearm", a: L.R_ELBOW, b: L.R_WRIST, thickness: 0.09 },
+  { name: "lThigh", a: L.L_HIP, b: L.L_KNEE, thickness: 0.16 },
+  { name: "lShin", a: L.L_KNEE, b: L.L_ANKLE, thickness: 0.12 },
+  { name: "rThigh", a: L.R_HIP, b: L.R_KNEE, thickness: 0.16 },
+  { name: "rShin", a: L.R_KNEE, b: L.R_ANKLE, thickness: 0.12 },
+  { name: "lFoot", a: L.L_ANKLE, b: L.L_FOOT, thickness: 0.10 },
+  { name: "rFoot", a: L.R_ANKLE, b: L.R_FOOT, thickness: 0.10 },
+];
+
+// ---------------------------------------------------------------------------
+// Three.js scene
+// ---------------------------------------------------------------------------
+// alpha: a stream with a see-through background needs a canvas that can be
+// transparent. With a scene background set it still renders fully opaque.
+const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x121622);
+scene.fog = new THREE.Fog(0x121622, 12, 28);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 2.4, 6.5);
+camera.lookAt(0, 1.1, 0);
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+scene.add(new THREE.HemisphereLight(0xbcd2ff, 0x1a1a1a, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(4, 8, 5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -6; sun.shadow.camera.right = 6;
+sun.shadow.camera.top = 6; sun.shadow.camera.bottom = -6;
+scene.add(sun);
+
+const ARENA = 5.5;
+const floorMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(ARENA * 2, ARENA * 2),
+  new THREE.MeshStandardMaterial({ color: 0x232a3d, roughness: 0.9 })
+);
+floorMesh.rotation.x = -Math.PI / 2;
+floorMesh.receiveShadow = true;
+scene.add(floorMesh);
+
+let gridHelper = new THREE.GridHelper(ARENA * 2, 22, 0x3a4362, 0x2a3049);
+gridHelper.position.y = 0.001;
+scene.add(gridHelper);
+
+function setGrid(c1, c2) {
+  scene.remove(gridHelper);
+  gridHelper.geometry.dispose();
+  gridHelper.material.dispose();
+  gridHelper = new THREE.GridHelper(ARENA * 2, 22, c1, c2);
+  gridHelper.position.y = 0.001;
+  scene.add(gridHelper);
+}
+
+// ---------------------------------------------------------------------------
+// Stream / voice state. Declared up here, ahead of the first loadMap() and
+// applyLook() calls further down: both reach into it while the module is still
+// evaluating, and a const read before its line throws.
+// ---------------------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const STREAM_KEY = "bodyPlaygroundStream";
+const STREAM_BGS = ["scene", "green", "transparent"];
+const STREAM_CAMS = ["full", "follow", "close", "face"];
+let streamBg = "scene";
+let streamCam = "full";
+try {
+  const s = JSON.parse(localStorage.getItem(STREAM_KEY) || "{}");
+  if (STREAM_BGS.includes(s.bg)) streamBg = s.bg;
+  if (STREAM_CAMS.includes(s.cam)) streamCam = s.cam;
+} catch (e) { /* ignore malformed */ }
+// A link copied out of the Stream panel carries its settings, so OBS opens the
+// page exactly as set up — without overwriting the preferences saved here.
+const STREAM_URL = params.has("stream");
+if (STREAM_BGS.includes(params.get("bg"))) streamBg = params.get("bg");
+if (STREAM_CAMS.includes(params.get("cam"))) streamCam = params.get("cam");
+let cleanView = false;
+
+const mapLook = { bg: 0x121622, floor: 0x232a3d };
+const sceneBgColor = new THREE.Color(0x121622);
+const sceneFog = scene.fog;
+const greenBg = new THREE.Color(0x00ff00);
+const floorStdMat = floorMesh.material;
+// A shadow catcher: invisible except where something casts a shadow on it, so
+// a green or see-through stream still shows things resting on a floor.
+const floorShadowMat = new THREE.ShadowMaterial({ opacity: 0.32 });
+
+function applySceneLook() {
+  if (streamBg === "scene") {
+    scene.background = sceneBgColor.set(mapLook.bg);
+    sceneFog.color.set(mapLook.bg);
+    scene.fog = sceneFog;
+    floorStdMat.color.set(mapLook.floor);
+    floorMesh.material = floorStdMat;
+    gridHelper.visible = true;
+  } else {
+    scene.background = streamBg === "green" ? greenBg : null;
+    scene.fog = null;   // fog would tint distant things toward a colour that is not there
+    floorMesh.material = floorShadowMat;
+    gridHelper.visible = false;
+  }
+  document.documentElement.classList.toggle("bg-transparent", streamBg === "transparent");
+}
+
+// Online play. applyLook() broadcasts look changes to anyone you're playing
+// with, and it runs during module evaluation, so this must exist first.
+const net = {
+  peer: null, code: "", isHost: false, joining: false, leaving: false,
+  conns: new Map(), status: "", sendTimer: 0, silent: null,
+};
+let localFace = null;   // eyes + mouth on your own head, built further down
+
+// ---------------------------------------------------------------------------
+// cannon-es physics world
+// ---------------------------------------------------------------------------
+const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) });
+world.broadphase = new CANNON.SAPBroadphase(world);
+world.allowSleep = true;
+
+const groundMat = new CANNON.Material("ground");
+const propMat = new CANNON.Material("prop");
+const limbMat = new CANNON.Material("limb");
+const groundPropContact = new CANNON.ContactMaterial(groundMat, propMat, { friction: 0.5, restitution: 0.15 });
+// Limbs hit hard: low friction so a swing slides off instead of dragging.
+const limbPropContact = new CANNON.ContactMaterial(limbMat, propMat, { friction: 0.2, restitution: 0.2 });
+world.addContactMaterial(groundPropContact);
+world.addContactMaterial(limbPropContact);
+
+const groundBody = new CANNON.Body({ mass: 0, material: groundMat, shape: new CANNON.Plane() });
+groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+world.addBody(groundBody);
+
+function addWall(x, z, w, d) {
+  const body = new CANNON.Body({ mass: 0, material: groundMat });
+  body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, 1, d / 2)));
+  body.position.set(x, 1, z);
+  world.addBody(body);
+}
+addWall(0, -ARENA, ARENA * 2, 0.2);
+addWall(0, ARENA, ARENA * 2, 0.2);
+addWall(-ARENA, 0, 0.2, ARENA * 2);
+addWall(ARENA, 0, 0.2, ARENA * 2);
+
+// ---------------------------------------------------------------------------
+// Pins + props
+// ---------------------------------------------------------------------------
+const pins = [];
+// Standing with your arms down, your hands hang at roughly 0.82 m. At the old
+// 0.55 m the pins sat entirely below that, so every swing sailed over them.
+// These reach 0.95 m, straight through the path of a normal swing.
+// Measured: your hand rests at y=0.85 and rises to ~1.34 through a swing, so it
+// never dips low. Pins have to reach up into that band to be hittable at all.
+const PIN_H = 1.2, PIN_R = 0.17;
+const PIN_SPACING = 0.48;   // > 2x the 0.22 base radius, so they do not overlap
+
+function makePin(x, z, s = 1) {
+  const h = PIN_H * s, r = PIN_R * s;   // s: size, for pins dropped in from Insert
+  const shape = new CANNON.Cylinder(r, r * 1.3, h, 12);
+  const body = new CANNON.Body({ mass: 0.45 * s * s, material: propMat, shape, position: new CANNON.Vec3(x, h / 2, z) });
+  // Was 0.4/0.5 — so damped that a glancing hit barely moved them.
+  body.linearDamping = 0.15;
+  body.angularDamping = 0.2;
+  // A settled pin falls asleep, and a kinematic limb does not reliably wake it.
+  body.allowSleep = false;
+  world.addBody(body);
+
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(r, r * 1.3, h, 16),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
+  );
+  const stripe = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 1.02, r * 1.02, h * 0.16, 16),
+    new THREE.MeshStandardMaterial({ color: 0xe23b3b, roughness: 0.35 })
+  );
+  stripe.position.y = h * 0.27;
+  mesh.add(stripe);
+  mesh.castShadow = true;
+  mesh.position.copy(body.position);   // no one-frame flash at the origin
+  scene.add(mesh);
+
+  return { body, mesh };
+}
+
+function rackPins() {
+  const rows = [4, 3, 2, 1];
+  const spacing = PIN_SPACING;
+  const startZ = -0.45;
+  rows.forEach((count, row) => {
+    const rowWidth = (count - 1) * spacing;
+    for (let i = 0; i < count; i++) {
+      const x = -rowWidth / 2 + i * spacing;
+      const z = startZ + row * spacing;
+      pins.push(makePin(x, z));
+    }
+  });
+}
+
+const props = [];
+// Things dropped in from the Insert panel, newest last. Each entry is every
+// body ONE click made (a tower is eighteen), so Undo removes a click whole.
+const insertStack = [];
+// Balloons: bodies that get a lifting force on every physics step.
+const floaters = [];
+
+function makeBall(x, z, r, color, y = r, mass = 0.5) {
+  const body = new CANNON.Body({ mass, material: propMat, shape: new CANNON.Sphere(r), position: new CANNON.Vec3(x, y, z) });
+  body.linearDamping = 0.3;
+  body.angularDamping = 0.3;
+  body.allowSleep = false;
+  world.addBody(body);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.4 }));
+  mesh.castShadow = true;
+  scene.add(mesh);
+  const entry = { body, mesh };
+  props.push(entry);
+  return entry;
+}
+
+function makeBox(x, y, z, w, h, d, color, mass = 0.6, yaw = 0) {
+  const body = new CANNON.Body({ mass, material: propMat, shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)) });
+  body.position.set(x, y, z);
+  body.quaternion.setFromEuler(0, yaw, 0);
+  body.linearDamping = 0.2;
+  body.angularDamping = 0.25;
+  body.allowSleep = false;
+  world.addBody(body);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.55 }));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  props.push({ body, mesh });
+}
+
+// Scenery with no physics body (the hole, the flag).
+const decor = [];
+function addDecor(mesh) { scene.add(mesh); decor.push(mesh); return mesh; }
+
+const PLAYER_X = 0, PLAYER_Z = -0.8;
+const SAFE_RADIUS = 0.45;
+
+function scatterPos(spread) {
+  for (let i = 0; i < 30; i++) {
+    const x = (Math.random() - 0.5) * spread;
+    const z = (Math.random() - 0.5) * spread;
+    if (Math.hypot(x - PLAYER_X, z - PLAYER_Z) >= SAFE_RADIUS) return [x, z];
+  }
+  return [PLAYER_X + SAFE_RADIUS, PLAYER_Z];
+}
+
+function reachablePos() {
+  const a = Math.random() * Math.PI * 2;
+  const r = SAFE_RADIUS + Math.random() * 0.13;
+  return [PLAYER_X + Math.cos(a) * r, PLAYER_Z + Math.sin(a) * r * 1.2];
+}
+
+// Materials can be an array (a picture card has a printed front and plain
+// edges); textures are shared between props, so materials never dispose them.
+function disposeMaterials(m) {
+  for (const x of [].concat(m)) if (x && x.dispose) x.dispose();
+}
+
+function disposeEntry(e) {
+  world.removeBody(e.body);
+  scene.remove(e.mesh);
+  e.mesh.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) disposeMaterials(o.material);
+  });
+}
+
+function clearObjects() {
+  for (const p of pins) disposeEntry(p);
+  pins.length = 0;
+  for (const p of props) disposeEntry(p);
+  props.length = 0;
+  for (const m of decor) {
+    scene.remove(m);
+    m.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
+  decor.length = 0;
+  insertStack.length = 0;
+  floaters.length = 0;
+  golf.ball = null;
+  updateScore();
+}
+clearBtn.addEventListener("click", clearObjects);
+
+function isPinDown(pin) {
+  const up = new CANNON.Vec3(0, 1, 0);
+  const worldUp = pin.body.quaternion.vmult(up);
+  return worldUp.y < 0.55;
+}
+
+function updateScore() {
+  const map = MAPS[currentMap];
+  if (map && map.score) {
+    scoreBox.textContent = map.score();
+  } else if (pins.length) {
+    const down = pins.filter(isPinDown).length;
+    scoreBox.textContent = `Pins: ${down} / ${pins.length}`;
+  } else {
+    scoreBox.textContent = `Objects: ${props.length}`;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Maps (cycle with M / Shift+M)
+// ---------------------------------------------------------------------------
+const MAP_KEY = "bodyPlaygroundMap";
+const GOLF_BALL_R = 0.045;
+const GOLF_HOLE_R = 0.17;
+const golf = { ball: null, holed: false, strokes: 0, moving: false, hole: new THREE.Vector3() };
+
+const MAPS = [
+  {
+    id: "bowling", label: "Bowling",
+    hint: "Swing at the pins.",
+    gravity: -9.82, bg: 0x121622, floor: 0x232a3d, grid: [0x3a4362, 0x2a3049],
+    friction: 0.5, restitution: 0.15,
+    build() {
+      rackPins();
+      makeBall(-0.9, -0.4, 0.18, 0x4f9dff);
+      makeBall(0.9, -0.4, 0.18, 0xffb84f);
+    },
+  },
+  {
+    id: "golf", label: "Golf",
+    hint: "Swing the club at the ball — sink it in the hole.",
+    gravity: -9.82, bg: 0x0d1a10, floor: 0x1f4429, grid: [0x2f6b41, 0x255434],
+    friction: 0.3, restitution: 0.3,
+    club: true,
+    build() {
+      golf.holed = false;
+      golf.strokes = 0;
+      golf.moving = false;
+      golf.hole.set(2.6, 0, 1.6);
+
+      // Teed where the club actually hangs (measured at x=-0.59), so a swing
+      // sweeps straight through it rather than past it on the far side.
+      const ball = makeBall(-0.55, -0.45, GOLF_BALL_R, 0xfdfdf5, GOLF_BALL_R, 0.05);
+      ball.body.linearDamping = 0.12;   // must roll, not stop dead
+      ball.body.angularDamping = 0.12;
+      golf.ball = ball;
+
+      const cup = addDecor(new THREE.Mesh(
+        new THREE.CylinderGeometry(GOLF_HOLE_R, GOLF_HOLE_R, 0.02, 24),
+        new THREE.MeshStandardMaterial({ color: 0x07120b, roughness: 1 })
+      ));
+      cup.position.set(golf.hole.x, 0.011, golf.hole.z);
+
+      const pole = addDecor(new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.012, 1.1, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.5 })
+      ));
+      pole.position.set(golf.hole.x, 0.55, golf.hole.z);
+      pole.castShadow = true;
+
+      const flag = addDecor(new THREE.Mesh(
+        new THREE.PlaneGeometry(0.32, 0.2),
+        new THREE.MeshStandardMaterial({ color: 0xe23b3b, roughness: 0.6, side: THREE.DoubleSide })
+      ));
+      flag.position.set(golf.hole.x + 0.16, 0.98, golf.hole.z);
+    },
+    update() {
+      if (!golf.ball || golf.holed) return;
+      const b = golf.ball.body;
+      const speed = b.velocity.length();
+      if (!golf.moving && speed > 1.2) { golf.strokes++; golf.moving = true; }
+      else if (golf.moving && speed < 0.25) { golf.moving = false; }
+
+      const dx = b.position.x - golf.hole.x;
+      const dz = b.position.z - golf.hole.z;
+      if (Math.hypot(dx, dz) < GOLF_HOLE_R && speed < 2.2) {
+        golf.holed = true;
+        b.velocity.setZero();
+        b.angularVelocity.setZero();
+        b.position.set(golf.hole.x, GOLF_BALL_R * 0.6, golf.hole.z);
+        showToast(`Holed in ${golf.strokes} ${golf.strokes === 1 ? "stroke" : "strokes"}!`);
+      }
+    },
+    score() {
+      if (!golf.ball) return "Golf";
+      return golf.holed ? `Holed in ${golf.strokes}!` : `Strokes: ${golf.strokes}`;
+    },
+  },
+  {
+    id: "tower", label: "Block Tower",
+    hint: "Knock the whole stack down.",
+    gravity: -9.82, bg: 0x1a1526, floor: 0x2f2740, grid: [0x4a3d66, 0x352c4a],
+    friction: 0.6, restitution: 0.05,
+    build() {
+      const bw = 0.42, bh = 0.14, bd = 0.14;
+      const palette = [0xff8a5c, 0xffc93c, 0x6be49a, 0x62c9ff, 0xb98aff];
+      for (let level = 0; level < 9; level++) {
+        const y = bh / 2 + level * bh;
+        const yaw = level % 2 === 0 ? 0 : Math.PI / 2;
+        for (let i = -1; i <= 1; i++) {
+          const off = i * bd * 1.05;
+          const x = yaw === 0 ? 0 : off;
+          const z = yaw === 0 ? off : 0;
+          makeBox(x, y, z - 0.2, bw, bh, bd, palette[level % palette.length], 0.5, yaw);
+        }
+      }
+      makeBall(-1.6, 0.6, 0.2, 0x4f9dff);
+    },
+  },
+  {
+    id: "dominoes", label: "Dominoes",
+    hint: "Tip the red one in front of you.",
+    gravity: -9.82, bg: 0x101a18, floor: 0x1e3330, grid: [0x2f5750, 0x24413c],
+    friction: 0.45, restitution: 0.02,
+    build() {
+      const A0 = Math.PI / 2;
+      const SWEEP = Math.PI * 1.15;
+      const R0 = 0.42, R1 = 2.6;
+      const CZ = -0.85;
+      const H = 0.38, THICK = 0.035, WIDTH = 0.17;
+      const SPACING = 0.26;
+      const drda = (R1 - R0) / SWEEP;
+
+      let acc = SPACING;
+      let first = true;
+      for (let a = A0; a <= A0 + SWEEP; a += 0.002) {
+        const t = (a - A0) / SWEEP;
+        const r = R0 + t * (R1 - R0);
+        acc += Math.sqrt(r * r + drda * drda) * 0.002;
+        if (acc < SPACING) continue;
+        acc = 0;
+
+        const x = Math.cos(a) * r;
+        const z = CZ + Math.sin(a) * r;
+        const yaw = -a - Math.PI / 2;
+        const h = first ? H * 1.15 : H;
+        const color = first ? 0xff4d4d : new THREE.Color().setHSL(t * 0.75, 0.65, 0.58).getHex();
+        makeBox(x, h / 2, z, THICK, h, WIDTH, color, 0.25, yaw);
+        first = false;
+      }
+    },
+  },
+  {
+    id: "ballpit", label: "Ball Pit",
+    hint: "Wade in and kick them around.",
+    gravity: -9.82, bg: 0x0f1626, floor: 0x1d2c47, grid: [0x35507a, 0x27395a],
+    friction: 0.25, restitution: 0.55,
+    build() {
+      const tint = () => new THREE.Color().setHSL(Math.random(), 0.7, 0.6).getHex();
+      for (let i = 0; i < 8; i++) {
+        const [x, z] = reachablePos();
+        makeBall(x, z, 0.12, tint(), 0.2 + Math.random() * 0.35, 0.18);
+      }
+      for (let i = 0; i < 62; i++) {
+        const [x, z] = scatterPos(5);
+        makeBall(x, z, 0.12, tint(), 0.4 + Math.random() * 2.5, 0.18);
+      }
+    },
+  },
+  {
+    id: "moon", label: "Moon",
+    hint: "Low gravity — everything floats.",
+    gravity: -1.62, bg: 0x05070f, floor: 0x3b3f4a, grid: [0x565b6b, 0x3f434f],
+    friction: 0.5, restitution: 0.25,
+    build() {
+      rackPins();
+      makeBall(-0.9, -0.4, 0.18, 0xd8d8e8);
+      makeBall(0.9, -0.4, 0.18, 0x9aa6c4);
+      for (let i = 0; i < 6; i++) {
+        const [x, z] = scatterPos(4);
+        makeBox(x, 1.5 + i * 0.4, z, 0.3, 0.3, 0.3, 0x6f7690, 0.3);
+      }
+    },
+  },
+  {
+    id: "ice", label: "Ice Rink",
+    hint: "Almost no friction — pins slide forever.",
+    gravity: -9.82, bg: 0x0d1c2b, floor: 0x2b567a, grid: [0x63a8d6, 0x3d7ba6],
+    friction: 0.005, restitution: 0.2,
+    build() {
+      rackPins();
+      makeBall(-1.2, -0.3, 0.18, 0xbde8ff);
+      makeBall(1.2, -0.3, 0.18, 0xffffff);
+    },
+  },
+  {
+    id: "bouncy", label: "Bouncy Castle",
+    hint: "Everything is springy.",
+    gravity: -9.82, bg: 0x2a1030, floor: 0x4a1f52, grid: [0x8a44a0, 0x66307a],
+    friction: 0.2, restitution: 0.88,
+    build() {
+      const tint = (i) => new THREE.Color().setHSL((i / 14) * 0.85, 0.75, 0.6).getHex();
+      for (let i = 0; i < 4; i++) {
+        const [x, z] = reachablePos();
+        makeBall(x, z, 0.17, tint(i), 0.25 + Math.random() * 0.3, 0.3);
+      }
+      for (let i = 4; i < 14; i++) {
+        const [x, z] = scatterPos(4);
+        makeBall(x, z, 0.16 + Math.random() * 0.1, tint(i), 1 + Math.random() * 2, 0.3);
+      }
+      for (let i = 0; i < 5; i++) {
+        const [x, z] = scatterPos(3);
+        makeBox(x, 2 + i * 0.5, z, 0.3, 0.3, 0.3, 0xffd84f, 0.35);
+      }
+    },
+  },
+];
+
+let currentMap = 0;
+const mapNameEl = document.getElementById("map-name");
+const toastEl = document.getElementById("map-toast");
+let toastTimer = null;
+
+function loadMap(index, announce = true) {
+  currentMap = ((index % MAPS.length) + MAPS.length) % MAPS.length;
+  const map = MAPS[currentMap];
+
+  clearObjects();
+
+  world.gravity.set(0, map.gravity, 0);
+  groundPropContact.friction = map.friction;
+  groundPropContact.restitution = map.restitution;
+  mapLook.bg = map.bg;
+  mapLook.floor = map.floor;
+  setGrid(map.grid[0], map.grid[1]);
+  applySceneLook();   // respects a green or see-through stream background
+  setClub(!!map.club);
+
+  map.build();
+  updateScore();
+
+  mapNameEl.textContent = `Map ${currentMap + 1}/${MAPS.length}: ${map.label} — press M`;
+  if (announce) showToast(`${map.label} — ${map.hint}`);
+  try { localStorage.setItem(MAP_KEY, String(currentMap)); } catch (e) { /* private mode */ }
+}
+
+function showToast(text) {
+  toastEl.textContent = text;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+}
+
+resetBtn.addEventListener("click", () => loadMap(currentMap, false));
+
+let savedMap = 0;
+try { savedMap = parseInt(localStorage.getItem(MAP_KEY) || "0", 10) || 0; } catch (e) { /* ignore */ }
+// First load is deferred to below, once the club exists — loadMap() toggles it.
+
+// ---------------------------------------------------------------------------
+// Tracked avatar
+// ---------------------------------------------------------------------------
+const avatarMat = new THREE.MeshStandardMaterial({ color: 0x4f7cff, roughness: 0.5, transparent: true, opacity: 0.9 });
+const jointMat = new THREE.MeshStandardMaterial({ color: 0x8fb0ff, roughness: 0.4 });
+
+const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 16), jointMat);
+headMesh.castShadow = true;
+scene.add(headMesh);
+const headBody = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: limbMat, shape: new CANNON.Sphere(0.13) });
+world.addBody(headBody);
+
+const limbs = SEGMENTS.map((seg) => {
+  const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(seg.thickness / 2, 0.3, 4, 8), avatarMat);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  const body = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: limbMat });
+  body.addShape(new CANNON.Box(new CANNON.Vec3(seg.thickness / 2, 0.15, seg.thickness / 2)));
+  world.addBody(body);
+  return { seg, mesh, body, prevPos: new THREE.Vector3(), hasPrev: false };
+});
+
+const HAND_R = 0.075;
+const hands = [L.L_WRIST, L.R_WRIST].map((idx) => {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(HAND_R, 16, 12), jointMat);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  const body = new CANNON.Body({
+    mass: 0, type: CANNON.Body.KINEMATIC, material: limbMat, shape: new CANNON.Sphere(HAND_R),
+  });
+  world.addBody(body);
+  return { idx, mesh, body, prevPos: new THREE.Vector3(), hasPrev: false };
+});
+
+// ---------------------------------------------------------------------------
+// Golf club — shaft continues the line of your arms; the head is its own body
+// so it hits with the speed of the head, not of your wrist.
+// ---------------------------------------------------------------------------
+const CLUB_LEN = 0.82;
+const CLUB_HEAD = { w: 0.16, h: 0.07, d: 0.09 };
+
+const clubShaftMesh = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.017, 0.014, CLUB_LEN, 10),
+  new THREE.MeshStandardMaterial({ color: 0xd9dde8, roughness: 0.35, metalness: 0.5 })
+);
+clubShaftMesh.castShadow = true;
+clubShaftMesh.visible = false;
+scene.add(clubShaftMesh);
+
+const clubHeadMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(CLUB_HEAD.w, CLUB_HEAD.h, CLUB_HEAD.d),
+  new THREE.MeshStandardMaterial({ color: 0x9aa3b8, roughness: 0.3, metalness: 0.7 })
+);
+clubHeadMesh.castShadow = true;
+clubHeadMesh.visible = false;
+scene.add(clubHeadMesh);
+
+const clubBody = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: limbMat });
+clubBody.addShape(new CANNON.Box(new CANNON.Vec3(CLUB_HEAD.w / 2, CLUB_HEAD.h / 2, CLUB_HEAD.d / 2)));
+const club = { body: clubBody, prevPos: new THREE.Vector3(), hasPrev: false };
+let clubEnabled = false;
+
+function setClub(on) {
+  if (on === clubEnabled) return;
+  clubEnabled = on;
+  clubShaftMesh.visible = on;
+  clubHeadMesh.visible = on;
+  if (on) world.addBody(clubBody);
+  else world.removeBody(clubBody);
+  club.hasPrev = false;
+  club.body.velocity.set(0, 0, 0);
+}
+
+const MAX_LIMB_SPEED = 12;
+const MAX_HAND_SPEED = 20;   // hands and club head carry the hit; don't shave them
+const _vel = new THREE.Vector3();
+
+function applyKinematicVelocity(entry, pos, dt, updateVel, maxSpeed = MAX_LIMB_SPEED) {
+  if (!updateVel) return;
+  if (entry.hasPrev && dt > 0) {
+    _vel.subVectors(pos, entry.prevPos).divideScalar(dt);
+    if (_vel.length() > maxSpeed) _vel.setLength(maxSpeed);
+    entry.body.velocity.set(_vel.x, _vel.y, _vel.z);
+  }
+  entry.prevPos.copy(pos);
+  entry.hasPrev = true;
+}
+
+function stopKinematicBodies() {
+  for (const limb of limbs) { limb.body.velocity.set(0, 0, 0); limb.hasPrev = false; }
+  for (const hand of hands) { hand.body.velocity.set(0, 0, 0); hand.hasPrev = false; }
+  club.body.velocity.set(0, 0, 0);
+  club.hasPrev = false;
+}
+
+loadMap(savedMap, false);   // deferred from above: needs setClub()
+
+// ---------------------------------------------------------------------------
+// Avatar customization — hats, skin/body color, opacity (toggle with K)
+// ---------------------------------------------------------------------------
+const HEAD_R = 0.13;
+const LOOK_KEY = "bodyPlaygroundLook";
+
+const DEFAULT_LOOK = { hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 90 };
+const look = { ...DEFAULT_LOOK };
+
+const HAT_KINDS = [
+  ["none", "None"], ["cap", "Cap"], ["tophat", "Top hat"],
+  ["cowboy", "Cowboy"], ["crown", "Crown"], ["party", "Party"],
+  ["beanie", "Beanie"], ["halo", "Halo"], ["horns", "Horns"],
+];
+
+const HAT_COLORS = ["#e23b3b", "#f5f7ff", "#1c2030", "#ffc93c", "#3ec46d", "#8b5cf6", "#ff8ac4", "#8a5a2b"];
+const SKIN_COLORS = ["#8fb0ff", "#f7d9c4", "#e8b894", "#c68642", "#8d5524", "#5a3620", "#7ce8b0", "#ff9bd2"];
+const BODY_COLORS = ["#4f7cff", "#ff5a5a", "#39d98a", "#ffb84f", "#b06bff", "#22d3ee", "#f5f7ff", "#2a3049"];
+
+let hatGroup = null;
+
+function hatMat(color, extra) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.45, ...extra });
+}
+
+function buildHat(kind, color) {
+  if (kind === "none") return null;
+
+  const main = new THREE.Color(color);
+  const trim = new THREE.Color(color).offsetHSL(0.5, 0, 0);
+  const g = new THREE.Group();
+
+  const add = (geo, material, y, z = 0, x = 0) => {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+  const dome = (r) => new THREE.SphereGeometry(r, 22, 14, 0, Math.PI * 2, 0, Math.PI / 2);
+
+  if (kind === "cap") {
+    add(dome(HEAD_R * 1.07), hatMat(main), 0);
+    const brim = add(
+      new THREE.CylinderGeometry(HEAD_R * 1.3, HEAD_R * 1.3, 0.012, 24, 1, false, 0, Math.PI),
+      hatMat(main), 0.006
+    );
+    brim.rotation.y = -Math.PI / 2;
+    brim.scale.z = 1.25;
+    add(new THREE.SphereGeometry(0.018, 10, 8), hatMat(trim), HEAD_R * 1.07);
+  } else if (kind === "tophat") {
+    const base = HEAD_R * 0.5;
+    add(new THREE.CylinderGeometry(0.215, 0.215, 0.014, 28), hatMat(main), base);
+    add(new THREE.CylinderGeometry(0.125, 0.125, 0.25, 28), hatMat(main), base + 0.13);
+    add(new THREE.CylinderGeometry(0.129, 0.129, 0.05, 28), hatMat(trim), base + 0.04);
+  } else if (kind === "cowboy") {
+    const base = HEAD_R * 0.45;
+    const brim = add(new THREE.CylinderGeometry(0.27, 0.27, 0.016, 28), hatMat(main), base);
+    brim.scale.z = 0.85;
+    add(new THREE.CylinderGeometry(0.105, 0.14, 0.17, 22), hatMat(main), base + 0.09);
+    add(new THREE.CylinderGeometry(0.143, 0.143, 0.035, 22), hatMat(trim), base + 0.022);
+  } else if (kind === "crown") {
+    const base = HEAD_R * 0.5;
+    add(new THREE.CylinderGeometry(0.145, 0.145, 0.095, 22), hatMat(main, { metalness: 0.6 }), base);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      add(new THREE.ConeGeometry(0.028, 0.09, 8), hatMat(main, { metalness: 0.6 }),
+        base + 0.09, Math.sin(a) * 0.132, Math.cos(a) * 0.132);
+      add(new THREE.SphereGeometry(0.018, 10, 8), hatMat(trim), base + 0.01, Math.sin(a) * 0.14, Math.cos(a) * 0.14);
+    }
+  } else if (kind === "party") {
+    const base = HEAD_R * 0.45;
+    add(new THREE.ConeGeometry(0.115, 0.33, 22), hatMat(main), base + 0.165);
+    add(new THREE.SphereGeometry(0.042, 12, 10), hatMat(trim), base + 0.35);
+  } else if (kind === "beanie") {
+    add(dome(HEAD_R * 1.12), hatMat(main), 0);
+    add(new THREE.CylinderGeometry(HEAD_R * 1.15, HEAD_R * 1.15, 0.055, 26), hatMat(trim), 0.012);
+    add(new THREE.SphereGeometry(0.045, 12, 10), hatMat(trim), HEAD_R * 1.12 + 0.015);
+  } else if (kind === "halo") {
+    const ring = add(
+      new THREE.TorusGeometry(0.1, 0.017, 10, 32),
+      hatMat(main, { emissive: main, emissiveIntensity: 0.9, roughness: 0.25 }),
+      HEAD_R + 0.11
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.castShadow = false;
+  } else if (kind === "horns") {
+    for (const side of [-1, 1]) {
+      const horn = add(new THREE.ConeGeometry(0.036, 0.115, 12), hatMat(main), HEAD_R * 0.78, 0, side * 0.072);
+      horn.rotation.z = side * -0.38;
+    }
+  }
+
+  return g;
+}
+
+function disposeHat(g) {
+  g.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) o.material.dispose();
+  });
+}
+
+function rebuildHat() {
+  if (hatGroup) {
+    headMesh.remove(hatGroup);
+    disposeHat(hatGroup);
+    hatGroup = null;
+  }
+  hatGroup = buildHat(look.hat, look.hatColor);
+  if (hatGroup) headMesh.add(hatGroup);
+}
+
+function applyLook() {
+  jointMat.color.set(look.skin);
+  avatarMat.color.set(look.body);
+  for (const m of [avatarMat, jointMat]) {
+    m.opacity = look.opacity / 100;
+    m.transparent = look.opacity < 100;
+    m.needsUpdate = true;
+  }
+  rebuildHat();
+  syncPanel();
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch (e) { /* private mode */ }
+  netSend({ t: "look", look: lookForNet() });   // friends see your new hat too
+}
+
+function loadLook() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LOOK_KEY) || "{}");
+    for (const k of Object.keys(DEFAULT_LOOK)) {
+      if (saved[k] !== undefined) look[k] = saved[k];
+    }
+  } catch (e) { /* ignore malformed */ }
+}
+
+const panelEl = document.getElementById("custom-panel");
+const hatsEl = document.getElementById("cp-hats");
+const opacityEl = document.getElementById("cp-opacity");
+const swatchGroups = [
+  { el: document.getElementById("cp-hat-colors"), colors: HAT_COLORS, key: "hatColor" },
+  { el: document.getElementById("cp-skins"), colors: SKIN_COLORS, key: "skin" },
+  { el: document.getElementById("cp-bodies"), colors: BODY_COLORS, key: "body" },
+];
+
+for (const [kind, label] of HAT_KINDS) {
+  const b = document.createElement("button");
+  b.className = "cp-hat";
+  b.dataset.hat = kind;
+  b.textContent = label;
+  b.addEventListener("click", () => { look.hat = kind; applyLook(); });
+  hatsEl.appendChild(b);
+}
+
+for (const group of swatchGroups) {
+  for (const color of group.colors) {
+    const b = document.createElement("button");
+    b.className = "cp-sw";
+    b.dataset.color = color;
+    b.style.background = color;
+    b.title = color;
+    b.addEventListener("click", () => { look[group.key] = color; applyLook(); });
+    group.el.appendChild(b);
+  }
+  const picker = document.createElement("input");
+  picker.type = "color";
+  picker.className = "cp-pick";
+  picker.title = "Custom color";
+  picker.addEventListener("input", () => { look[group.key] = picker.value; applyLook(); });
+  group.el.appendChild(picker);
+  group.picker = picker;
+}
+
+opacityEl.addEventListener("input", () => { look.opacity = +opacityEl.value; applyLook(); });
+
+function syncPanel() {
+  for (const b of hatsEl.children) b.classList.toggle("active", b.dataset.hat === look.hat);
+  for (const group of swatchGroups) {
+    const current = look[group.key].toLowerCase();
+    for (const b of group.el.children) {
+      if (b.dataset.color) b.classList.toggle("active", b.dataset.color.toLowerCase() === current);
+    }
+    group.picker.value = current;
+  }
+  opacityEl.value = look.opacity;
+}
+
+function setPanelOpen(open) {
+  if (open) closeSidePanels();   // one panel at a time: they share the same spot
+  panelEl.classList.toggle("open", open);
+}
+
+document.getElementById("cp-close").addEventListener("click", () => setPanelOpen(false));
+document.getElementById("avatar-btn").addEventListener("click", () => setPanelOpen(!panelEl.classList.contains("open")));
+document.getElementById("cp-reset").addEventListener("click", () => { Object.assign(look, DEFAULT_LOOK); applyLook(); });
+
+window.addEventListener("keydown", (e) => {
+  const tag = e.target && e.target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")) { e.preventDefault(); undoInsert(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
+  if (e.key === "k" || e.key === "K") setPanelOpen(!panelEl.classList.contains("open"));
+  else if (e.key === "m" || e.key === "M") loadMap(currentMap + (e.shiftKey ? -1 : 1));
+  else if (e.key === "w" || e.key === "W") toggleWalk();
+  else if (e.key === "i" || e.key === "I") toggleSidePanel("insert-panel");
+  else if (e.key === "v" || e.key === "V") toggleSidePanel("voice-panel");
+  else if (e.key === "h" || e.key === "H") setCleanView(!cleanView);
+  else if (e.key === "f" || e.key === "F") toggleFacecam();
+  else if (e.key === "p" || e.key === "P") toggleSidePanel("paint-panel");
+  else if (e.key === "e" || e.key === "E") cycleExpression(e.shiftKey ? -1 : 1);
+  else if (e.shiftKey && /^Digit[1-6]$/.test(e.code)) setExpression(+e.code.slice(5) - 1);
+  else if (e.key === "t" || e.key === "T") setTalk(!voice.on);
+  else if (/^[1-8]$/.test(e.key)) spawnItem(ITEMS[+e.key - 1].id);
+  else if (e.key === "Escape") { setPanelOpen(false); closeSidePanels(); if (cleanView) setCleanView(false); }
+});
+
+const walkBtn = document.getElementById("walk-btn");
+function applyWalkButton() {
+  const label = { off: "Walk: Off", free: "Walk: Free" }[walkMode];
+  walkBtn.textContent = `${label} (W)`;
+  // Free mode is always active, so keep the button lit the whole time.
+  walkBtn.classList.toggle("pinching", walkMode === "free");
+}
+function toggleWalk() {
+  walkMode = WALK_MODES[(WALK_MODES.indexOf(walkMode) + 1) % WALK_MODES.length];
+  pinching = false;
+  walkRef = null;
+  if (walkMode === "off" && !stayOnStop) { walkX = 0; walkZ = 0; walkBase = { x: 0, z: 0 }; }
+  else walkBase = { x: walkX, z: walkZ };   // carry the offset between modes
+  try { localStorage.setItem(WALK_KEY, walkMode); } catch (e) { /* private mode */ }
+  applyWalkButton();
+  showToast({
+    off: "Walking off — recentred",
+    free: "Free walking — the avatar follows you",
+  }[walkMode]);
+}
+walkBtn.addEventListener("click", toggleWalk);
+
+const jumpBtn = document.getElementById("jump-btn");
+function applyJumpButton() {
+  jumpBtn.textContent = `Jumps: ${jumpsEnabled ? "On" : "Off"}`;
+  jumpBtn.classList.toggle("on", jumpsEnabled);
+}
+jumpBtn.addEventListener("click", () => {
+  jumpsEnabled = !jumpsEnabled;
+  try { localStorage.setItem(JUMP_KEY, jumpsEnabled ? "1" : "0"); } catch (e) { /* private mode */ }
+  applyJumpButton();
+  showToast(jumpsEnabled
+    ? "Jumps on — your feet can leave the floor"
+    : "Jumps off — feet pinned to the floor");
+});
+applyJumpButton();
+
+const stopBtn = document.getElementById("stop-btn");
+function applyStopButton() {
+  stopBtn.textContent = `On stop: ${stayOnStop ? "Stay" : "Recenter"}`;
+}
+stopBtn.addEventListener("click", () => {
+  stayOnStop = !stayOnStop;
+  try { localStorage.setItem(STOP_KEY, stayOnStop ? "1" : "0"); } catch (e) { /* private mode */ }
+  applyStopButton();
+  showToast(stayOnStop
+    ? "Stopping now leaves you where you walked to"
+    : "Stopping now returns you to the middle");
+});
+applyStopButton();
+applyWalkButton();
+
+loadLook();
+applyLook();
+
+const YAXIS = new THREE.Vector3(0, 1, 0);
+const _mid = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _face = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+
+let smoothed = null;
+let haveTracking = false;
+let lostFrames = 0;
+let headYaw = 0;   // which way your face points, from your shoulder line
+
+function placeCapsuleLimb(limb, posA, posB, dt, updateVel) {
+  const length = Math.max(posA.distanceTo(posB), 0.05);
+  _mid.copy(posA).add(posB).multiplyScalar(0.5);
+  _dir.copy(posB).sub(posA).normalize();
+  _quat.setFromUnitVectors(YAXIS, _dir);
+
+  limb.mesh.position.copy(_mid);
+  limb.mesh.quaternion.copy(_quat);
+  limb.mesh.scale.set(1, length / 0.3, 1);
+
+  limb.body.position.set(_mid.x, _mid.y, _mid.z);
+  limb.body.quaternion.set(_quat.x, _quat.y, _quat.z, _quat.w);
+
+  const shape = limb.body.shapes[0];
+  shape.halfExtents.set(limb.seg.thickness / 2, length / 2, limb.seg.thickness / 2);
+  shape.updateConvexPolyhedronRepresentation();
+  shape.updateBoundingSphereRadius();
+  // Resizing the shape leaves the BODY's bounding radius stale, so broadphase
+  // culled contacts and swings passed straight through the pins.
+  limb.body.updateBoundingRadius();
+  limb.body.aabbNeedsUpdate = true;
+
+  applyKinematicVelocity(limb, _mid, dt, updateVel);
+}
+
+const _grip = new THREE.Vector3();
+const _clubDir = new THREE.Vector3();
+const _clubHead = new THREE.Vector3();
+const _clubMid = new THREE.Vector3();
+const _clubQuat = new THREE.Quaternion();
+
+// Grip both wrists when they are together, like a real golf grip; otherwise the
+// right hand alone. The shaft continues the shoulders-to-hands line, so swinging
+// your arms down sweeps the head through the ball.
+function updateClub(lm, shoulderMid, dt, updateVel) {
+  const lw = lm[L.L_WRIST], rw = lm[L.R_WRIST];
+  if (lw.distanceTo(rw) < 0.35) _grip.addVectors(lw, rw).multiplyScalar(0.5);
+  else _grip.copy(rw);
+
+  _clubDir.subVectors(_grip, shoulderMid);
+  if (_clubDir.lengthSq() < 1e-6) _clubDir.set(0, -1, 0);
+  _clubDir.normalize();
+
+  _clubHead.copy(_grip).addScaledVector(_clubDir, CLUB_LEN);
+  if (_clubHead.y < CLUB_HEAD.h / 2) _clubHead.y = CLUB_HEAD.h / 2;
+
+  _clubMid.addVectors(_grip, _clubHead).multiplyScalar(0.5);
+  _clubQuat.setFromUnitVectors(YAXIS, _clubDir);
+
+  clubShaftMesh.position.copy(_clubMid);
+  clubShaftMesh.quaternion.copy(_clubQuat);
+  clubShaftMesh.scale.set(1, _grip.distanceTo(_clubHead) / CLUB_LEN, 1);
+
+  clubHeadMesh.position.copy(_clubHead);
+  clubHeadMesh.quaternion.copy(_clubQuat);
+
+  clubBody.position.set(_clubHead.x, _clubHead.y, _clubHead.z);
+  clubBody.quaternion.set(_clubQuat.x, _clubQuat.y, _clubQuat.z, _clubQuat.w);
+
+  applyKinematicVelocity(club, _clubHead, dt, updateVel, MAX_HAND_SPEED);
+}
+
+function updateAvatarFromLandmarks(lm, dt, updateVel) {
+  const shoulderMid = new THREE.Vector3().addVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).multiplyScalar(0.5);
+  const hipMid = new THREE.Vector3().addVectors(lm[L.L_HIP], lm[L.R_HIP]).multiplyScalar(0.5);
+
+  for (const limb of limbs) {
+    let a, b;
+    if (limb.seg.kind === "torso") { a = shoulderMid; b = hipMid; }
+    else { a = lm[limb.seg.a]; b = lm[limb.seg.b]; }
+    placeCapsuleLimb(limb, a, b, dt, updateVel);
+  }
+
+  for (const hand of hands) {
+    const p = lm[hand.idx];
+    hand.mesh.position.copy(p);
+    hand.body.position.set(p.x, p.y, p.z);
+    applyKinematicVelocity(hand, p, dt, updateVel, MAX_HAND_SPEED);
+  }
+
+  if (clubEnabled) updateClub(lm, shoulderMid, dt, updateVel);
+
+  const headPos = lm[L.NOSE];
+  headMesh.position.copy(headPos);
+  headBody.position.set(headPos.x, headPos.y, headPos.z);
+
+  // Face and hat turn with your shoulders — always into the camera's half, so
+  // the webcam never ends up looking at the back of the avatar's head.
+  _face.subVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).setY(0);
+  if (_face.lengthSq() > 1e-6) {
+    _face.cross(YAXIS);
+    if (_face.z < 0) _face.negate();
+    headYaw = Math.atan2(_face.x, _face.z);
+  }
+  if (hatGroup) hatGroup.rotation.y = headYaw;
+  if (localFace) localFace.group.rotation.y = headYaw;
+}
+
+// ---------------------------------------------------------------------------
+// Webcam + MediaPipe
+// ---------------------------------------------------------------------------
+let poseLandmarker = null;
+let lastVideoTime = -1;
+
+const POSE_MODEL = "full";
+
+async function initPose() {
+  const fileset = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  poseLandmarker = await PoseLandmarker.createFromOptions(fileset, {
+    baseOptions: {
+      modelAssetPath:
+        `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${POSE_MODEL}/float16/1/pose_landmarker_${POSE_MODEL}.task`,
+      delegate: "GPU",
+    },
+    runningMode: "VIDEO",
+    numPoses: 1,
+    minPoseDetectionConfidence: 0.6,
+    // Presence/tracking sit lower than detection so a jump that pushes your
+    // head or shoulders past the frame edge does not dump the lock — the
+    // conditioning layer already damps whatever tracks poorly meanwhile.
+    minPosePresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+  });
+}
+
+async function initCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    // 60 fps where the camera supports it: halves frame quantization latency.
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, aspectRatio: { ideal: 16 / 9 }, frameRate: { ideal: 60 }, facingMode: "user" },
+    audio: false,
+  });
+  video.srcObject = stream;
+  await new Promise((resolve) => {
+    video.onloadedmetadata = () => { video.play(); resolve(); };
+  });
+  camOverlay.width = video.videoWidth || 640;
+  camOverlay.height = video.videoHeight || 480;
+}
+
+function drawCamOverlay(result) {
+  camCtx.save();
+  camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
+  if (!result || !result.landmarks || !result.landmarks[0]) { camCtx.restore(); return; }
+  const lm = result.landmarks[0];
+  const w = camOverlay.width, h = camOverlay.height;
+  camCtx.strokeStyle = "#4fe0ff";
+  camCtx.lineWidth = 3;
+  for (const [ia, ib] of POSE_CONNECTIONS) {
+    const A = lm[ia], B = lm[ib];
+    if (!A || !B) continue;
+    camCtx.beginPath();
+    camCtx.moveTo((1 - A.x) * w, A.y * h);
+    camCtx.lineTo((1 - B.x) * w, B.y * h);
+    camCtx.stroke();
+  }
+  camCtx.fillStyle = "#ffe14f";
+  for (const p of lm) {
+    camCtx.beginPath();
+    camCtx.arc((1 - p.x) * w, p.y * h, 3.5, 0, Math.PI * 2);
+    camCtx.fill();
+  }
+  camCtx.restore();
+}
+
+let verticalSign = 1;
+let signLocked = false;
+// The first-frame lock above gets the up-direction wrong when that frame
+// catches you leaning over the laptop to click Start (nose below hips, or the
+// body half out of frame) — and then you play the whole session upside down.
+// So the decision is not final: sustained inversion flips it back.
+const SIGN_FLIP_S = 2.0;   // seconds of nose-below-hips before flipping
+let signWrongTime = 0;
+let groundOffset = null;
+let hipHeight = null;
+const GROUND_SMOOTH = 0.18;
+const GROUND_MAX_RATE = 1.0;
+const HIP_ADAPT = 0.03;
+const FLOOR_MIN = 0.02;
+const DEPTH_REACH_SCALE = 1.7;
+
+function legSpan(pts) {
+  const left = pts[L.L_HIP].distanceTo(pts[L.L_KNEE]) + pts[L.L_KNEE].distanceTo(pts[L.L_ANKLE]);
+  const right = pts[L.R_HIP].distanceTo(pts[L.R_KNEE]) + pts[L.R_KNEE].distanceTo(pts[L.R_ANKLE]);
+  return Math.max(left, right);
+}
+
+function groundReference(pts, vis) {
+  const hipY = (pts[L.L_HIP].y + pts[L.R_HIP].y) / 2;
+
+  let lowest = Infinity;
+  for (const idx of [L.L_ANKLE, L.R_ANKLE, L.L_HEEL, L.R_HEEL]) {
+    if (vis[idx] >= VIS_MIN) lowest = Math.min(lowest, pts[idx].y);
+  }
+
+  if (lowest !== Infinity) {
+    const h = hipY - lowest;
+    // Not while airborne — a mid-flight tuck shortens hip-to-ankle and would
+    // teach a wrong standing height.
+    if (jumpAir === 0 && h > 0.4 && h < 1.4) {
+      hipHeight = hipHeight === null ? h : hipHeight + (h - hipHeight) * HIP_ADAPT;
+    }
+    return lowest;
+  }
+
+  if (hipHeight === null) {
+    const span = legSpan(pts);
+    hipHeight = (span > 0.4 && span < 1.4) ? span : 0.9;
+  }
+  return hipY - hipHeight;
+}
+
+const clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// While pinched, the avatar follows you. World landmarks are hip-centred and
+// never say where you are, so position comes from the normalized image ones:
+// where you sit in frame, and how big you look.
+function updateWalk(norm, world, aspect) {
+  // Free mode is simply "always holding the pinch".
+  const nowPinching = walkMode === "free";
+
+  if (nowPinching !== pinching) {
+    pinching = nowPinching;
+    walkBase = { x: walkX, z: walkZ };   // resume from where you left off
+    walkRef = null;                      // re-anchor on this pinch
+    walkBtn.classList.toggle("pinching", pinching);
+  }
+  if (!pinching || !norm || !world) return;
+
+  const ls = norm[L.L_SHOULDER], rs = norm[L.R_SHOULDER];
+  const lh = norm[L.L_HIP], rh = norm[L.R_HIP];
+  if (!ls || !rs || !lh || !rh) return;
+
+  const cx = (ls.x + rs.x + lh.x + rh.x) / 4;
+  const sx = (ls.x + rs.x) / 2, sy = (ls.y + rs.y) / 2;
+  const hx = (lh.x + rh.x) / 2, hy = (lh.y + rh.y) / 2;
+  const imgShoulders = Math.hypot((ls.x - rs.x) * aspect, ls.y - rs.y);
+  const imgTorso = Math.hypot((sx - hx) * aspect, sy - hy);
+  // Apparent size over the body's real span (world landmarks, planar): torso
+  // pitch and body yaw shrink both together and cancel, so this tracks camera
+  // distance alone. The old max(shoulders, torso) heuristic held front-on,
+  // but side-on a crouch read as "stepped back" and lurched the avatar.
+  const wls = world[L.L_SHOULDER], wrs = world[L.R_SHOULDER];
+  const wlh = world[L.L_HIP], wrh = world[L.R_HIP];
+  const worldSpan =
+    Math.hypot(wls.x - wrs.x, wls.y - wrs.y) +
+    Math.hypot((wls.x + wrs.x) / 2 - (wlh.x + wrh.x) / 2,
+               (wls.y + wrs.y) / 2 - (wlh.y + wrh.y) / 2);
+  if (worldSpan < 0.2 || worldSpan > 2.0) return;
+  const size = (imgShoulders + imgTorso) / worldSpan;
+  if (size < 1e-4) return;
+
+  if (!walkRef) walkRef = { cx, size };
+
+  // World x runs opposite to image x. The frame narrows as you approach, hence
+  // the size ratio on the lateral term.
+  const lateral = (walkRef.cx - cx) * WALK_FRAME_WIDTH * (walkRef.size / size);
+  const depth = WALK_REF_DISTANCE * (1 - walkRef.size / size);
+
+  walkX += (clampTo(walkBase.x + lateral, -WALK_LIMIT_X, WALK_LIMIT_X) - walkX) * WALK_SMOOTH;
+  walkZ += (clampTo(walkBase.z + depth, WALK_LIMIT_Z_FAR, WALK_LIMIT_Z_NEAR) - walkZ) * WALK_SMOOTH;
+}
+
+// A jump is invisible in the world landmarks — those are hip-centred, so the
+// hip is pinned at the origin no matter how high you are. It IS visible in the
+// image: your whole body rises in frame while your apparent size stays the
+// same. That difference is the jump.
+let jumpRef = null;         // { hipFast, hipSlow, shSlow, hySlow } baselines
+let jumpLift = 0;           // metres off the floor, right now
+let jumpSpanM = 0;          // your body span in real metres, from world landmarks
+let jumpAir = 0;            // seconds airborne so far; 0 = on the ground
+let jumpVel = 0;            // upward hip speed, m/s, lightly smoothed
+let jumpPrevRatio = 0;
+let jumpPrevScale = 0;      // last frame's span/worldSpan (distance proxy)
+let jumpDistRate = 0;       // smoothed relative distance rate, /s
+let jumpSpanArm = 0;        // image span frozen at takeoff, used all flight
+let jumpFalling = false;    // descent seen this flight
+let jumpSettling = false;   // absorbing a timed-out false jump
+let jumpDownTime = 0;       // seconds spent far below baseline, legs extended
+let jumpDownAbsorb = false; // latched fast re-anchor after stepping down
+let jumpLegRef = 0;         // running standing leg length (decaying max)
+let jumpRise = 0;           // consecutive rising frames
+let jumpRearm = true;       // cleared at flight end until back near baseline
+
+function updateJump(norm, world, aspect) {
+  if (!jumpsEnabled || !norm || !world) {
+    jumpLift = 0; jumpRef = null; jumpAir = 0;
+    jumpPrevScale = 0; jumpDistRate = 0;
+    return;
+  }
+  const ls = norm[L.L_SHOULDER], rs = norm[L.R_SHOULDER];
+  const lh = norm[L.L_HIP], rh = norm[L.R_HIP];
+  if (!ls || !rs || !lh || !rh) { jumpLift = 0; jumpAir = 0; return; }
+
+  const sx = (ls.x + rs.x) / 2, sy = (ls.y + rs.y) / 2;
+  const hx = (lh.x + rh.x) / 2, hy = (lh.y + rh.y) / 2;
+  // Raising one knee hikes that side's hip and drags the MIDPOINT up — which
+  // read as the body rising and hovered the whole avatar off the floor. The
+  // lower hip on screen (max y) is the side still tracking true body height,
+  // and unlike a one-leg veto it keeps one-footed hops working: there the
+  // standing side rises WITH the body.
+  const hyLow = Math.max(lh.y, rh.y);
+  const imgShoulders = Math.hypot((ls.x - rs.x) * aspect, ls.y - rs.y);
+  const imgTorso = Math.hypot((sx - hx) * aspect, sy - hy);
+  const span = imgShoulders + imgTorso;
+  if (span < 1e-4) { jumpLift = 0; jumpAir = 0; return; }
+
+  // Your body span in real metres, from the world landmarks (z dropped — the
+  // image projection drops it too). This converts ratio changes to metres, so
+  // a 40 cm hop reads as 40 cm from anywhere in the room.
+  const wls = world[L.L_SHOULDER], wrs = world[L.R_SHOULDER];
+  const wlh = world[L.L_HIP], wrh = world[L.R_HIP];
+  const worldShoulders = Math.hypot(wls.x - wrs.x, wls.y - wrs.y);
+  const worldTorso = Math.hypot(
+    (wls.x + wrs.x) / 2 - (wlh.x + wrh.x) / 2,
+    (wls.y + wrs.y) / 2 - (wlh.y + wrh.y) / 2
+  );
+  const worldSpan = worldShoulders + worldTorso;
+  if (worldSpan < 0.2 || worldSpan > 2.0) { jumpLift = 0; jumpAir = 0; return; }
+  jumpSpanM = jumpSpanM ? jumpSpanM + kOf(poseDt, 1.0) * (worldSpan - jumpSpanM) : worldSpan;
+
+  // Apparent-distance proxy: torso pitch and body yaw shrink span and
+  // worldSpan together and cancel in the quotient, so this rate moves only
+  // when you genuinely approach or retreat. It vetoes arming during a step
+  // and fades the grounded display — and unlike the old size-steadiness gate
+  // it forgets a step within ~0.3 s, so it cannot smother the jump after it.
+  const scaleNow = span / worldSpan;
+  if (jumpPrevScale) {
+    const r = Math.log(scaleNow / jumpPrevScale) / poseDt;
+    jumpDistRate += kOf(poseDt, 0.1) * (r - jumpDistRate);
+  }
+  jumpPrevScale = scaleNow;
+
+  // The camera-invariant heights: offset from the image centre over apparent
+  // span. Shoulders ride along because a genuine jump lifts hips and
+  // shoulders together, while bending over (with a low camera) can inflate
+  // the hip ratio but always drops the shoulders. While airborne the span is
+  // frozen at its takeoff value — a body's span cannot legitimately change
+  // mid-air, and this keeps a mid-flight turn or frame-edge clip out of the arc.
+  const spanUse = jumpAir > 0 ? jumpSpanArm : span;
+  const hip = (hyLow - 0.5) / spanUse;
+  const sh = (sy - 0.5) / spanUse;
+
+  if (!jumpRef) {
+    jumpRef = { hipFast: hip, hipSlow: hip, shSlow: sh, hySlow: hyLow };
+    jumpPrevRatio = hip;
+    jumpVel = 0;
+    jumpAir = 0;
+    jumpDownTime = 0;
+    jumpFalling = false;
+    jumpSettling = false;
+    jumpDownAbsorb = false;
+    jumpRise = 0;
+    jumpRearm = true;
+    jumpLift = 0;
+    return;
+  }
+
+  const S = jumpSpanM;
+  jumpVel += kOf(poseDt, JUMP_TAU_VEL) * ((jumpPrevRatio - hip) * S / poseDt - jumpVel);
+  // A real launch rises over several frames; a bumped camera steps in one.
+  jumpRise = (jumpPrevRatio - hip) * S > JUMP_RISE_STEP ? jumpRise + 1 : 0;
+  jumpPrevRatio = hip;
+
+  const rawFast = (jumpRef.hipFast - hip) * S;
+  const rawSlow = (jumpRef.hipSlow - hip) * S;
+  const shRaw = (jumpRef.shSlow - sh) * S;
+  const velC = Math.max(-JUMP_LEAD_VEL_MAX, Math.min(JUMP_LEAD_VEL_MAX, jumpVel));
+  const leadAir = velC * JUMP_LEAD - JUMP_LEAD_BALLISTIC;
+  const leadGround = jumpVel > JUMP_LEAD_GROUND_VEL ? velC * JUMP_LEAD : 0;
+
+  if (jumpAir > 0) {
+    // Airborne: every baseline is frozen, so the full arc shows through. The
+    // slow baseline is the anchor — the pre-jump crouch cannot have sagged it.
+    jumpAir += poseDt;
+    if (jumpVel < JUMP_FALL_VEL) jumpFalling = true;
+    // Land on altitude, or on the fall-then-stop signature — rapid hops touch
+    // down too briefly for the altitude test alone to catch every landing.
+    const landed = rawSlow < JUMP_LAND ||
+      (jumpFalling && jumpVel > JUMP_LAND_VEL && rawSlow < JUMP_LAND_NEAR);
+    if (!landed && jumpAir <= JUMP_FLIGHT_MAX) {
+      jumpLift = Math.min(Math.max((rawSlow + leadAir) * JUMP_GAIN, 0), JUMP_MAX);
+      return;
+    }
+    jumpSettling = jumpAir > JUMP_FLIGHT_MAX;   // outstayed gravity: furniture
+    jumpAir = 0;
+    jumpRearm = false;   // no re-arm until you come back near baseline
+  }
+
+  if (rawSlow < JUMP_TAKEOFF) jumpRearm = true;
+  // Arming: high enough and rising fast (or unmistakably high) over several
+  // frames at a humanly possible speed, shoulders agreeing, hip genuinely
+  // rising in raw pixels, distance steady, landmarks actually seen — and
+  // never while absorbing a previous false jump.
+  const visArm = Math.min(ls.visibility ?? 1, rs.visibility ?? 1,
+                          lh.visibility ?? 1, rh.visibility ?? 1);
+  const arm = (rawSlow > JUMP_TAKEOFF && jumpVel > JUMP_MIN_VEL) || rawSlow > JUMP_SURE;
+  if (arm && shRaw > JUMP_TOGETHER * rawSlow && !jumpSettling &&
+      jumpRearm && jumpRise >= JUMP_RISE_MIN && jumpVel < JUMP_VEL_MAX &&
+      (jumpRef.hySlow - hyLow) > JUMP_HY_DROP &&
+      Math.abs(jumpDistRate) < JUMP_DIST_RATE &&
+      visArm >= JUMP_VIS_MIN) {
+    jumpAir = poseDt;
+    jumpSpanArm = span;
+    jumpFalling = false;
+    jumpLift = Math.min(Math.max((rawSlow + leadAir) * JUMP_GAIN, 0), JUMP_MAX);
+    return;
+  }
+
+  // Sustained big drop below baseline WITH legs extended = you stepped down
+  // off something and now stand at a new floor level. Folded legs mean
+  // crouching or sitting, and then the standing baseline must hold — or
+  // standing back up would read as a phantom jump. Legs are compared against
+  // your own running standing length; a torso reference was fooled by pitch,
+  // which shrinks the planar torso but not the legs. Latched until converged,
+  // or later jumps would measure half-height against a below-floor baseline.
+  let legExt = null;
+  for (const side of [[L.L_ANKLE, L.L_HIP], [L.R_ANKLE, L.R_HIP]]) {
+    const na = norm[side[0]], wa = world[side[0]], wh = world[side[1]];
+    if (na && wa && wh && (na.visibility ?? 1) >= 0.5) {
+      legExt = Math.max(legExt ?? 0, Math.abs(wa.y - wh.y));
+    }
+  }
+  if (legExt !== null) jumpLegRef = Math.max(legExt, jumpLegRef - poseDt * JUMP_LEG_DECAY);
+  const standingLow = rawSlow < JUMP_DOWN_BIG && legExt !== null &&
+    jumpLegRef > 0.3 && legExt > JUMP_LEG_STAND * jumpLegRef;
+  jumpDownTime = standingLow ? jumpDownTime + poseDt : 0;
+  if (jumpDownTime > JUMP_DOWN_SUSTAIN) jumpDownAbsorb = true;
+  if (jumpDownAbsorb && rawSlow > -JUMP_LAND) jumpDownAbsorb = false;
+
+  let kFast, kSlow;
+  if (jumpSettling) {
+    kFast = kSlow = kOf(poseDt, JUMP_TAU_SETTLE);
+  } else {
+    kFast = kOf(poseDt, JUMP_TAU_FAST);
+    const tau = jumpDownAbsorb ? JUMP_TAU_SETTLE
+      : hip > jumpRef.hipSlow ? JUMP_TAU_SAG    // below baseline: crouch/sit
+      : JUMP_TAU_SLOW;                          // above: follow rises normally
+    kSlow = kOf(poseDt, tau);
+  }
+  jumpRef.hipFast += kFast * (hip - jumpRef.hipFast);
+  jumpRef.hipSlow += kSlow * (hip - jumpRef.hipSlow);
+  jumpRef.shSlow += kSlow * (sh - jumpRef.shSlow);
+  jumpRef.hySlow += kSlow * (hyLow - jumpRef.hySlow);
+  if (jumpSettling && rawSlow < JUMP_LAND) jumpSettling = false;
+
+  // Grounded display fades while apparent distance changes (a lunge under a
+  // tilted camera reads as a rigid rise), and mirrors real rises otherwise.
+  const distSteady = Math.max(0, 1 - Math.abs(jumpDistRate) / JUMP_DIST_RATE);
+  jumpLift = Math.min(Math.max((rawFast + leadGround) * distSteady * JUMP_GAIN, 0), JUMP_MAX);
+}
+
+// Each limb's joints past its root (shoulder or hip). The root moves with the
+// torso; these follow it, and only these get the reach boost.
+const ARM_CHAIN_L = [L.L_ELBOW, L.L_WRIST, L.L_INDEX, L.L_THUMB, L.L_PINKY];
+const ARM_CHAIN_R = [L.R_ELBOW, L.R_WRIST, L.R_INDEX, L.R_THUMB, L.R_PINKY];
+const LEG_CHAIN_L = [L.L_KNEE, L.L_ANKLE, L.L_HEEL, L.L_FOOT];
+const LEG_CHAIN_R = [L.R_KNEE, L.R_ANKLE, L.R_HEEL, L.R_FOOT];
+
+// Torso twist, median-filtered. Depth is MediaPipe's weakest output: a burst of
+// bad depth on one shoulder or hip reads as the whole body swinging sideways,
+// and the heavy smoothing on the torso then smears it over half a second. The
+// median of the last few frames discards a short burst outright, while a real
+// turn comes through a few frames late at worst. The correction is split
+// evenly between the two sides, and each side's limb moves with its root, so
+// the torso's centre depth holds and nothing stretches.
+const TWIST_WIN = 9;
+const twistHist = { sh: [], hip: [] };
+function medianOf(a) {
+  const s = a.slice().sort((x, y) => x - y);
+  return s[s.length >> 1];
+}
+function steadyTwist(pts, key, li, ri, chainL, chainR) {
+  const twist = pts[ri].z - pts[li].z;
+  const h = twistHist[key];
+  h.push(twist);
+  if (h.length > TWIST_WIN) h.shift();
+  const fix = (medianOf(h) - twist) / 2;
+  if (Math.abs(fix) < 1e-5) return;
+  pts[li].z -= fix;
+  for (const i of chainL) pts[i].z -= fix;
+  pts[ri].z += fix;
+  for (const i of chainR) pts[i].z += fix;
+}
+
+// Knee position for a leg running from hip to ankle: two-bone geometry, bending
+// forward like a real knee. Straight when the bones can only just reach.
+const _kU = new THREE.Vector3();
+const _kN = new THREE.Vector3();
+function solveKnee(hip, ankle, thigh, shin, fx, fz, out) {
+  _kU.subVectors(ankle, hip);
+  const d = Math.max(_kU.length(), 1e-4);
+  _kU.divideScalar(d);
+  if (d >= thigh + shin) return out.copy(hip).addScaledVector(_kU, d * thigh / (thigh + shin));
+  const along = (thigh * thigh - shin * shin + d * d) / (2 * d);
+  const side = Math.sqrt(Math.max(thigh * thigh - along * along, 0));
+  _kN.set(fx, 0, fz).addScaledVector(_kU, -(fx * _kU.x + fz * _kU.z));
+  if (_kN.lengthSq() < 1e-8) _kN.set(0, 0, 1);
+  _kN.normalize();
+  return out.copy(hip).addScaledVector(_kU, along).addScaledVector(_kN, side);
+}
+
+// "Raise one leg and the other comes up too". Two ways it happened:
+//  - the camera loses your standing leg behind the raised one and the model
+//    copies the raised leg onto it, so both feet read as lifted; or
+//  - it can't see your standing foot at all, and the floor logic (which only
+//    trusts feet it can see) took the raised foot for the floor.
+// Either way the whole body sank to meet the raised foot, bending the standing
+// leg up with it. Unless you're jumping, one foot is always down — but a squat
+// ALSO reads as "both feet up near the hips" (these landmarks are measured from
+// the hips), so the camera picture decides: squat and your hips drop in the
+// picture; raise a leg and they stay put. Only then does the copied or unseen
+// foot go back where it last stood, before the floor logic ever sees it.
+const LIFT_UP = 0.11;     // m nearer the hip than your standing height = lifted
+const FULL_DOWN = 0.04;   // within this of standing height = fully down
+const HIP_STILL = 0.4;    // hips dropped less than this share of what a squat
+                          // that deep would show = not a squat
+const legCopy = [0, 1].map(() => ({ up: false, upAt: 0, dx: 0, dz: 0, known: false, h: 0, vis: 0, seen: false }));
+const hipImg = { y: 0, leg: 0, ok: false };   // hip height and leg length in the
+                                              // picture, last time you stood
+let legCopyFixes = 0;   // frames corrected, for the self-test
+let legCopyOn = true;   // the self-test switches it off once, to show the bug
+let legCopyFrame = 0;   // frame counter: ordering lifts by a clock could tie,
+                        // and Chrome coarsens performance.now() on purpose
+const _knee = new THREE.Vector3();
+
+function resetLegCopy() {
+  for (const c of legCopy) Object.assign(c, { up: false, upAt: 0, known: false });
+  hipImg.ok = false;
+}
+
+function fixLegCopy(pts, vis, norm, dt) {
+  if (!legCopyOn || hipHeight === null) return;   // no standing height learned yet
+  const hipX = (pts[L.L_HIP].x + pts[L.R_HIP].x) / 2;
+  const hipY = (pts[L.L_HIP].y + pts[L.R_HIP].y) / 2;
+  const hipZ = (pts[L.L_HIP].z + pts[L.R_HIP].z) / 2;
+  const nh = norm && norm[L.L_HIP] && norm[L.R_HIP] ? (norm[L.L_HIP].y + norm[L.R_HIP].y) / 2 : null;
+  const now = ++legCopyFrame;
+  let legImg = 0, nDown = 0;
+  for (let s = 0; s < 2; s++) {
+    const g = LEG_SIDES[s], c = legCopy[s];
+    c.h = hipY - Math.min(pts[g.ankle].y, pts[g.heel].y, pts[g.foot].y);
+    c.up = c.h < hipHeight - LIFT_UP;
+    c.vis = Math.min(vis[g.knee], vis[g.ankle]);
+    c.seen = Math.max(vis[g.ankle], vis[g.heel]) >= VIS_MIN;
+    if (c.up) {
+      if (!c.upAt) c.upAt = now;
+    } else {
+      c.upAt = 0;
+      c.dx = pts[g.ankle].x - hipX;   // where this foot stands, relative to you
+      c.dz = pts[g.ankle].z - hipZ;
+      c.known = true;
+    }
+    // The picture's reference: hips and leg length while a foot the camera
+    // can see is fully down.
+    if (nh !== null && c.seen && c.h > hipHeight - FULL_DOWN && norm[g.ankle]) {
+      legImg += norm[g.ankle].y - nh;
+      nDown++;
+    }
+  }
+  if (nDown && legImg / nDown > 0.05) {
+    const k = hipImg.ok ? kOf(dt, 0.15) : 1;
+    hipImg.y += (nh - hipImg.y) * k;
+    hipImg.leg += (legImg / nDown - hipImg.leg) * k;
+    hipImg.ok = true;
+  }
+  const [a, b] = legCopy;
+  if (jumpAir > 0 || nh === null || !hipImg.ok || (!a.up && !b.up)) return;
+
+  // Did the hips move in the picture as much as a squat (or a jump) this deep
+  // would move them? Then it's real: leave it.
+  const lift = hipHeight - (a.up && b.up ? Math.max(a.h, b.h) : a.up ? a.h : b.h);   // the lower lifted foot
+  const shift = (nh - hipImg.y) / hipImg.leg;
+  if (Math.abs(shift) > HIP_STILL * lift / hipHeight) return;
+
+  let s;
+  if (a.up && b.up) {
+    if (a.seen !== b.seen) s = a.seen ? 1 : 0;               // trust what the camera sees
+    else if (a.upAt !== b.upAt) s = a.upAt > b.upAt ? 0 : 1; // the later one is the copy
+    else if (a.vis !== b.vis) s = a.vis < b.vis ? 0 : 1;
+    else s = a.h > b.h ? 0 : 1;
+  } else {
+    // One lifted, the other down but unseen: the floor logic would skip the
+    // unseen one and stand you on the lifted foot.
+    const up = a.up ? a : b, down = a.up ? b : a;
+    if (!up.seen || down.seen) return;
+    s = a.up ? 1 : 0;
+  }
+  const g = LEG_SIDES[s], c = legCopy[s];
+  const fx = Math.sin(headYaw), fz = Math.cos(headYaw);
+  const groundY = hipY - hipHeight;   // same floor groundReference measures
+  const ax = c.known ? hipX + c.dx : pts[g.hip].x;
+  const az = c.known ? hipZ + c.dz : pts[g.hip].z;
+  pts[g.ankle].set(ax, groundY + 0.03, az);
+  pts[g.heel].set(ax - fx * 0.04, groundY, az - fz * 0.04);
+  pts[g.foot].set(ax + fx * 0.13, groundY - 0.02, az + fz * 0.13);
+  solveKnee(pts[g.hip], pts[g.ankle], boneLengths[g.thigh] || 0.44, boneLengths[g.shin] || 0.43, fx, fz, _knee);
+  pts[g.knee].copy(_knee);
+  // Counted as seen from here on, so every floor check stands on this foot.
+  for (const i of [g.knee, g.ankle, g.heel, g.foot]) vis[i] = Math.max(vis[i], VIS_MIN);
+  legCopyFixes++;
+}
+
+// Reach boost for a limb, measured from its own root.
+function scaleReach(pts, root, chain) {
+  const rz = pts[root].z;
+  for (const i of chain) pts[i].z = rz + (pts[i].z - rz) * DEPTH_REACH_SCALE;
+}
+
+function landmarksToLocalSpace(worldLandmarks, vis, dt, norm) {
+  const pts = worldLandmarks.map((p) => new THREE.Vector3(-p.x, verticalSign * p.y, -p.z));
+
+  if (!signLocked) {
+    if (pts[L.NOSE].y < pts[L.L_HIP].y) {
+      verticalSign *= -1;
+      for (const p of pts) p.y = -p.y;
+    }
+    signLocked = true;
+  }
+
+  // Recovery from a wrong first-frame lock: if you render nose-below-hips for
+  // SIGN_FLIP_S straight while clearly visible, the up-direction is inverted —
+  // flip it and re-anchor everything in the corrected orientation. (Cost: a
+  // held handstand longer than that flips you upright. Fair trade.)
+  const hipMidY = (pts[L.L_HIP].y + pts[L.R_HIP].y) / 2;
+  const seen = vis[L.NOSE] >= VIS_MIN &&
+    (vis[L.L_HIP] >= VIS_MIN || vis[L.R_HIP] >= VIS_MIN);
+  signWrongTime = seen && pts[L.NOSE].y < hipMidY ? signWrongTime + dt : 0;
+  if (signWrongTime > SIGN_FLIP_S) {
+    verticalSign *= -1;
+    signWrongTime = 0;
+    for (const p of pts) p.y = -p.y;
+    resetTracking();   // filters, ground, and jump baselines were all inverted
+  }
+
+  // Torso twist on true depth first, then the reach boost on limbs only. This
+  // used to scale EVERY joint's depth about the hips — the torso included — so
+  // each small twist, real or a depth glitch, showed up 1.7x bigger.
+  steadyTwist(pts, "sh", L.L_SHOULDER, L.R_SHOULDER, ARM_CHAIN_L, ARM_CHAIN_R);
+  steadyTwist(pts, "hip", L.L_HIP, L.R_HIP, LEG_CHAIN_L, LEG_CHAIN_R);
+  scaleReach(pts, L.L_SHOULDER, ARM_CHAIN_L);
+  scaleReach(pts, L.R_SHOULDER, ARM_CHAIN_R);
+  scaleReach(pts, L.L_HIP, LEG_CHAIN_L);
+  scaleReach(pts, L.R_HIP, LEG_CHAIN_R);
+  fixLegCopy(pts, vis, norm, dt);   // before the floor logic below can be fooled by it
+
+  const target = groundReference(pts, vis);
+  if (groundOffset === null) {
+    groundOffset = target;
+  } else if (jumpAir === 0) {
+    // Frozen while airborne: a tucked jump raises the apparent ground, and
+    // chasing it meant landing into a sink-and-squash while it recovered.
+    const maxStep = GROUND_MAX_RATE * dt;
+    const step = (target - groundOffset) * GROUND_SMOOTH;
+    groundOffset += Math.max(-maxStep, Math.min(maxStep, step));
+  }
+  for (const p of pts) p.y -= groundOffset;
+
+  for (const p of pts) {
+    if (p.y < FLOOR_MIN) p.y = FLOOR_MIN;
+    // The walk offset is deliberately NOT applied here: it is a rigid shift of
+    // the whole body, and pushing it through the per-joint filters made joints
+    // lag by different amounts, which visibly stretched the torso.
+    p.x += PLAYER_X;
+    p.z += PLAYER_Z;
+  }
+
+  return pts;
+}
+
+// ---------------------------------------------------------------------------
+// Landmark conditioning
+// ---------------------------------------------------------------------------
+// Per-axis, with a damped z: MediaPipe's depth is its noisiest output (and
+// DEPTH_REACH_SCALE amplifies it), so z gets a lower cutoff at rest. Filtering
+// each axis on its own speed also stops a fast x swing from unlocking the
+// smoothing on z and letting depth wobble through mid-swing. dCutoff = 2 lets
+// the speed estimate react sooner — measured ~40% less swing error at the
+// same idle jitter.
+const Z_CUTOFF_SCALE = 0.55;
+class OneEuro {
+  constructor(minCutoff, beta) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = 2.0;
+    this.hasPrev = false;
+    this.x = new THREE.Vector3();
+    this.dx = new THREE.Vector3();
+  }
+  static alpha(cutoff, dt) {
+    const tau = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + tau / dt);
+  }
+  reset() { this.hasPrev = false; }
+  filter(target, dt, out) {
+    if (!this.hasPrev) {
+      this.x.copy(target);
+      this.dx.set(0, 0, 0);
+      this.hasPrev = true;
+      return out.copy(target);
+    }
+    const aD = OneEuro.alpha(this.dCutoff, dt);
+    for (const axis of ["x", "y", "z"]) {
+      const d = (target[axis] - this.x[axis]) / dt;
+      this.dx[axis] += aD * (d - this.dx[axis]);
+      const mc = axis === "z" ? this.minCutoff * Z_CUTOFF_SCALE : this.minCutoff;
+      const a = OneEuro.alpha(mc + this.beta * Math.abs(this.dx[axis]), dt);
+      this.x[axis] += a * (target[axis] - this.x[axis]);
+    }
+    return out.copy(this.x);
+  }
+}
+
+const FAST_JOINTS = new Set([
+  L.L_WRIST, L.R_WRIST, L.L_ELBOW, L.R_ELBOW,
+  L.L_ANKLE, L.R_ANKLE, L.L_KNEE, L.R_KNEE,
+  L.L_HEEL, L.R_HEEL, L.L_FOOT, L.R_FOOT,
+]);
+const MIRROR_JOINT = {};
+for (const [a, b] of [
+  [L.L_SHOULDER, L.R_SHOULDER], [L.L_ELBOW, L.R_ELBOW], [L.L_WRIST, L.R_WRIST],
+  [L.L_INDEX, L.R_INDEX], [L.L_THUMB, L.R_THUMB], [L.L_HIP, L.R_HIP],
+  [L.L_KNEE, L.R_KNEE], [L.L_ANKLE, L.R_ANKLE], [L.L_HEEL, L.R_HEEL],
+  [L.L_FOOT, L.R_FOOT],
+]) {
+  MIRROR_JOINT[a] = b;
+  MIRROR_JOINT[b] = a;
+}
+const euroFilters = [];
+function filterFor(i) {
+  if (!euroFilters[i]) {
+    euroFilters[i] = FAST_JOINTS.has(i) ? new OneEuro(1.6, 1.4) : new OneEuro(0.7, 0.25);
+  }
+  return euroFilters[i];
+}
+
+const VIS_MIN = 0.45;
+const VIS_LOW = 0.25;
+const VIS_HIGH = 0.6;
+const MIN_FOLLOW = 0.18;
+const JOINT_SPEED_FAST = 16;  // m/s cap for wrists/ankles — z arrives 1.7x amplified
+const JOINT_SPEED_CORE = 8;   // m/s cap for torso/head — that fast is an outlier
+const FOLLOW_MOVING = 0.8;    // follow for a joint already moving fast (blur immunity)
+const MOVING_SPEED = 1.5;     // m/s of its own filtered motion that counts as "moving"
+const TWIN_NEAR = 0.12;       // m; a target sitting on its mirror twin = likely a copy
+const TWIN_VIS_GAP = 0.15;    // ...while being seen this much worse than the twin
+const BONE_ADAPT = 0.05;
+
+let accepted = null;
+const boneLengths = {};
+const _tmpA = new THREE.Vector3();
+const _tmpB = new THREE.Vector3();
+
+function stabilizeBone(pts, aIdx, bIdx, key, vis) {
+  const seen = vis[aIdx] >= VIS_MIN && vis[bIdx] >= VIS_MIN;
+  const measured = pts[aIdx].distanceTo(pts[bIdx]);
+  if (seen && measured > 0.05 && measured < 1.2) {
+    boneLengths[key] = boneLengths[key] === undefined
+      ? measured
+      : boneLengths[key] + (measured - boneLengths[key]) * BONE_ADAPT;
+  }
+  const target = boneLengths[key];
+  if (target === undefined || measured < 1e-4) return;
+  _tmpA.subVectors(pts[bIdx], pts[aIdx]).divideScalar(measured);
+  pts[bIdx].copy(pts[aIdx]).addScaledVector(_tmpA, target);
+}
+
+function conditionLandmarks(raw, vis, dt) {
+  if (accepted) {
+    for (let i = 0; i < raw.length; i++) {
+      const maxStep = (FAST_JOINTS.has(i) ? JOINT_SPEED_FAST : JOINT_SPEED_CORE) * dt;
+      const step = raw[i].distanceTo(accepted[i]);
+      if (step > maxStep) {
+        raw[i].sub(accepted[i]).multiplyScalar(maxStep / step).add(accepted[i]);
+      }
+      const conf = (vis[i] - VIS_LOW) / (VIS_HIGH - VIS_LOW);
+      let follow = MIN_FOLLOW + (1 - MIN_FOLLOW) * Math.min(Math.max(conf, 0), 1);
+      // Motion blur drops visibility exactly when a swing is fastest — but the
+      // benefit of the doubt belongs only to a joint that was ALREADY moving
+      // (by its own filtered velocity). An unconditional floor here once let
+      // occluded limbs chase hallucinations at full speed.
+      const f = euroFilters[i];
+      if (FAST_JOINTS.has(i) && f && f.hasPrev && f.dx.length() > MOVING_SPEED) {
+        follow = Math.max(follow, FOLLOW_MOVING);
+      }
+      // The far limb shadows the near one when the camera can barely see it:
+      // the model collapses its landmarks onto the visible twin. A target
+      // sitting on top of the mirror joint while seen much worse than it is a
+      // copy, not a measurement — it carries no information, so hold the limb
+      // outright. Self-releasing: real motion of that limb raises its
+      // visibility or separates the positions.
+      const twin = MIRROR_JOINT[i];
+      if (twin !== undefined && vis[i] < VIS_HIGH &&
+          vis[twin] - vis[i] > TWIN_VIS_GAP &&
+          raw[i].distanceTo(raw[twin]) < TWIN_NEAR) {
+        follow = 0;
+      }
+      if (follow < 1) {
+        _tmpB.copy(raw[i]);
+        raw[i].copy(accepted[i]).lerp(_tmpB, follow);
+      }
+    }
+  }
+
+  stabilizeBone(raw, L.L_SHOULDER, L.L_ELBOW, "lUpper", vis);
+  stabilizeBone(raw, L.L_ELBOW, L.L_WRIST, "lFore", vis);
+  stabilizeBone(raw, L.R_SHOULDER, L.R_ELBOW, "rUpper", vis);
+  stabilizeBone(raw, L.R_ELBOW, L.R_WRIST, "rFore", vis);
+  // Legs rubber-banded on kicks for the same reason arms once did on swings.
+  // Hip->knee before knee->ankle, so each link builds on the corrected joint.
+  stabilizeBone(raw, L.L_HIP, L.L_KNEE, "lThigh", vis);
+  stabilizeBone(raw, L.L_KNEE, L.L_ANKLE, "lShin", vis);
+  stabilizeBone(raw, L.R_HIP, L.R_KNEE, "rThigh", vis);
+  stabilizeBone(raw, L.R_KNEE, L.R_ANKLE, "rShin", vis);
+
+  if (!accepted) accepted = raw.map((p) => p.clone());
+  else for (let i = 0; i < raw.length; i++) accepted[i].copy(raw[i]);
+
+  if (!smoothed) smoothed = raw.map((p) => p.clone());
+  for (let i = 0; i < raw.length; i++) filterFor(i).filter(raw[i], dt, smoothed[i]);
+  return smoothed;
+}
+
+function resetTracking() {
+  for (const f of euroFilters) if (f) f.reset();
+  accepted = null;
+  groundOffset = null;
+  jumpRef = null;      // re-anchor the jump baselines wherever you reappear
+  jumpPrevScale = 0;   // and forget the distance proxy, or the gap between
+  jumpDistRate = 0;    // disappearance and reappearance reads as a sprint
+  resetFeet();         // a foot locked before you vanished is not locked now
+  twistHist.sh.length = 0;    // and a turn you made while gone is not a glitch
+  twistHist.hip.length = 0;
+  resetLegCopy();
+  stopKinematicBodies();
+}
+
+let lastPoseMs = 0;
+let poseDt = 1 / 30;
+
+function visibilities(result, count) {
+  const norm = result.landmarks && result.landmarks[0];
+  const world = result.worldLandmarks[0];
+  const out = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const v = (norm && norm[i] && norm[i].visibility);
+    const w = world[i] && world[i].visibility;
+    out[i] = v !== undefined ? v : (w !== undefined ? w : 1);
+  }
+  return out;
+}
+
+function detectFrame(nowMs) {
+  if (!poseLandmarker || video.readyState < 2) return false;
+  if (video.currentTime === lastVideoTime) return false;
+  lastVideoTime = video.currentTime;
+
+  const result = poseLandmarker.detectForVideo(video, nowMs);
+  drawCamOverlay(result);
+
+  if (result.worldLandmarks && result.worldLandmarks[0]) {
+    poseDt = lastPoseMs ? Math.min(Math.max((nowMs - lastPoseMs) / 1000, 1 / 120), 1 / 8) : 1 / 30;
+    lastPoseMs = nowMs;
+
+    if (!haveTracking) resetTracking();
+    haveTracking = true;
+    lostFrames = 0;
+
+    const world = result.worldLandmarks[0];
+    const vis = visibilities(result, world.length);
+    const aspect = (video.videoWidth || 16) / (video.videoHeight || 9);
+    const norm = result.landmarks && result.landmarks[0];
+    // Jump measurement runs first: landmarksToLocalSpace freezes its ground
+    // adaptation while airborne, so it needs this frame's jumpAir, not last's.
+    updateJump(norm, world, aspect);
+    updateWalk(norm, world, aspect);
+    const local = landmarksToLocalSpace(world, vis, poseDt, norm);
+    conditionLandmarks(local, vis, poseDt);
+    // Rigid body-wide shift, applied after smoothing so every joint moves by
+    // exactly the same amount and nothing stretches. Safe to mutate: `smoothed`
+    // is an output buffer the filters rewrite from their own state each frame.
+    if (walkX || walkZ) {
+      for (const p of smoothed) { p.x += walkX; p.z += walkZ; }
+    }
+
+    // Hard guarantee against levitating: if every foot is above the floor, drop
+    // the whole body until the lowest one touches. One-directional on purpose —
+    // it can only ever pull you down, so it cannot itself lift you.
+    let lowestFoot = Infinity;
+    for (const i of [L.L_ANKLE, L.R_ANKLE, L.L_HEEL, L.R_HEEL, L.L_FOOT, L.R_FOOT]) {
+      // Only feet the tracker can actually see: in upper-body framing the
+      // model hallucinates leg positions, and dragging the torso down to a
+      // hallucinated foot buried the avatar. No visible feet = stand down.
+      if (vis[i] >= VIS_MIN) lowestFoot = Math.min(lowestFoot, smoothed[i].y);
+    }
+    if (isFinite(lowestFoot) && lowestFoot > FLOOR_MIN) {
+      const drop = lowestFoot - FLOOR_MIN;
+      for (const p of smoothed) p.y -= drop;
+    }
+
+    // Grounding above always runs, so you never drift upward. The jump lift
+    // measured at the top of the frame is then added on top.
+    if (jumpLift > 0.015) {
+      for (const p of smoothed) p.y += jumpLift;
+    }
+
+    // Legs last, once every body-wide shift is in: legs the camera cannot see
+    // settle into a natural stance, and feet resting on the floor get locked
+    // there so they stop sliding about.
+    restUnseenLegs(vis, poseDt);
+    plantFeet(poseDt);
+
+    const legsSeen = vis[L.L_ANKLE] >= VIS_MIN || vis[L.R_ANKLE] >= VIS_MIN;
+    const base = legsSeen
+      ? "Tracking your body — swing or kick at the pins!"
+      : "Upper body only — step back to get your legs in frame.";
+    statusEl.textContent = walkMode === "free" ? `${base}  |  walking with you` : base;
+    return true;
+  }
+
+  lostFrames++;
+  // ~1.5 s of grace: long enough to survive a jump apex that briefly carries
+  // you out of frame, short enough that walking away still parks the avatar.
+  if (lostFrames > 45 && haveTracking) {
+    haveTracking = false;
+    lastPoseMs = 0;
+    stopKinematicBodies();
+    statusEl.textContent = "Can't see you — step back so your whole body is in frame.";
+  }
+  return false;
+}
+
+// ===========================================================================
+// v2.4 — legs, face, talking, Stream/webcam mode, Insert, and playing together
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// Legs: a natural stance for legs the camera can't see, and planted feet
+// ---------------------------------------------------------------------------
+const LEG_SIDES = [
+  { hip: L.L_HIP, knee: L.L_KNEE, ankle: L.L_ANKLE, heel: L.L_HEEL, foot: L.L_FOOT, thigh: "lThigh", shin: "lShin" },
+  { hip: L.R_HIP, knee: L.R_KNEE, ankle: L.R_ANKLE, heel: L.R_HEEL, foot: L.R_FOOT, thigh: "rThigh", shin: "rShin" },
+];
+// Seated at a desk — the usual way to stream — the camera never sees your legs,
+// and the model invents positions for them anyway: legs that drift, cross and
+// kick at nothing. Below LO visibility they are made up, above HI they are
+// seen; in between the two blend.
+const LEG_SEEN_LO = 0.3;
+const LEG_SEEN_HI = 0.6;
+const LEG_BLEND_TAU = 0.3;   // s; legs ease between resting and tracked, never snap
+const ANKLE_H = 0.07;        // m; ankle height above the floor when standing
+const legShow = [1, 1];      // per leg: 1 = tracked, 0 = resting
+
+// Keeps w of the tracked position and takes the rest from (x, y, z).
+function blendJoint(v, x, y, z, w) {
+  v.set(x + (v.x - x) * w, y + (v.y - y) * w, z + (v.z - z) * w);
+}
+
+function restUnseenLegs(vis, dt) {
+  const fx = Math.sin(headYaw), fz = Math.cos(headYaw);   // body forward, on the floor
+  for (let s = 0; s < 2; s++) {
+    const g = LEG_SIDES[s];
+    const seen = Math.min(vis[g.knee], vis[g.ankle]);
+    const target = clampTo((seen - LEG_SEEN_LO) / (LEG_SEEN_HI - LEG_SEEN_LO), 0, 1);
+    legShow[s] += kOf(dt, LEG_BLEND_TAU) * (target - legShow[s]);
+    const w = legShow[s];
+    if (w > 0.995) continue;
+    const hip = smoothed[g.hip];
+    const thigh = boneLengths[g.thigh] || 0.44;
+    const shin = boneLengths[g.shin] || 0.43;
+    // Feet on the floor straight below the hip. When the hip sits lower than
+    // the leg is long (crouching, sitting) the knee bends forward to take up
+    // the slack — two-bone geometry, like a real knee.
+    const ay = FLOOR_MIN + ANKLE_H + jumpLift;
+    const drop = Math.max(hip.y - ay, 0.05);
+    const reach = thigh + shin;
+    let kx = hip.x, ky, kz = hip.z, footY = ay;
+    if (drop >= reach) {
+      ky = hip.y - thigh;          // too high to reach the floor: hang straight
+      footY = hip.y - reach;
+    } else {
+      const along = (thigh * thigh - shin * shin + drop * drop) / (2 * drop);
+      const out = Math.sqrt(Math.max(thigh * thigh - along * along, 0));
+      ky = hip.y - along;
+      kx += fx * out;
+      kz += fz * out;
+    }
+    blendJoint(smoothed[g.knee], kx, ky, kz, w);
+    blendJoint(smoothed[g.ankle], hip.x, footY, hip.z, w);
+    blendJoint(smoothed[g.heel], hip.x - fx * 0.05, footY - 0.05, hip.z - fz * 0.05, w);
+    blendJoint(smoothed[g.foot], hip.x + fx * 0.15, footY - 0.055, hip.z + fz * 0.15, w);
+  }
+}
+
+// Planted feet: a foot resting on the floor is locked where it stands, so
+// tracking jitter stops making standing feet shuffle and slide. Lifting it,
+// moving it fast, or wandering clear of the lock lets go, and it glides back
+// onto the tracked foot rather than snapping.
+const PLANT_H = 0.07;       // m: lowest point of the foot this near the floor...
+const PLANT_V = 0.35;       // m/s: ...moving slower than this...
+const PLANT_FRAMES = 2;     // ...this many frames running = planted
+const RELEASE_H = 0.11;     // m: lifted this far = a step or a kick
+const RELEASE_V = 0.9;      // m/s: or moving this fast
+const RELEASE_D = 0.1;      // m: or the tracked foot has wandered this far off
+const UNPLANT_TAU = 0.1;    // s: the glide back after letting go
+const feet = [0, 1].map(() => ({
+  planted: false, ax: 0, az: 0, ox: 0, oy: 0, oz: 0, still: 0, px: 0, pz: 0, has: false,
+}));
+
+function resetFeet() {
+  for (const f of feet) Object.assign(f, { planted: false, ox: 0, oy: 0, oz: 0, still: 0, has: false });
+}
+
+function plantFeet(dt) {
+  for (let s = 0; s < 2; s++) {
+    const g = LEG_SIDES[s], f = feet[s];
+    const a = smoothed[g.ankle];   // the tracked foot, before any lock this frame
+    const low = Math.min(a.y, smoothed[g.heel].y, smoothed[g.foot].y) - FLOOR_MIN;
+    // Speed from a lightly smoothed foot position: frame-to-frame tracking
+    // jitter alone reads as fast motion and would never let a foot plant.
+    if (!f.has) { f.px = a.x; f.pz = a.z; f.has = true; }
+    const kf = kOf(dt, 0.08);
+    const nx = f.px + kf * (a.x - f.px), nz = f.pz + kf * (a.z - f.pz);
+    const v = Math.hypot(nx - f.px, nz - f.pz) / Math.max(dt, 1e-3);
+    f.px = nx; f.pz = nz;
+    if (f.planted) {
+      if (low > RELEASE_H || v > RELEASE_V || jumpLift > 0.03 ||
+          Math.hypot(a.x - f.ax, a.z - f.az) > RELEASE_D) f.planted = false;
+    } else {
+      f.still = low < PLANT_H && v < PLANT_V && jumpLift < 0.015 ? f.still + 1 : 0;
+      if (f.still >= PLANT_FRAMES) { f.planted = true; f.ax = a.x; f.az = a.z; }
+    }
+    if (f.planted) {
+      f.ox = f.ax - a.x;
+      f.oz = f.az - a.z;
+      f.oy = -Math.min(Math.max(low, 0), PLANT_H);   // flat on the floor
+    } else {
+      const k = kOf(dt, UNPLANT_TAU);
+      f.ox -= k * f.ox; f.oy -= k * f.oy; f.oz -= k * f.oz;
+    }
+    if (Math.abs(f.ox) + Math.abs(f.oy) + Math.abs(f.oz) < 1e-5) continue;
+    for (const i of [g.ankle, g.heel, g.foot]) {
+      smoothed[i].x += f.ox; smoothed[i].y += f.oy; smoothed[i].z += f.oz;
+    }
+    // The knee comes half the way, so the shin doesn't visibly stretch.
+    const kn = smoothed[g.knee];
+    kn.x += f.ox * 0.5; kn.y += f.oy * 0.5; kn.z += f.oz * 0.5;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Face — eyes, and a mouth that moves with your voice
+// ---------------------------------------------------------------------------
+// Face paint: a thin shell just over the front of the head, carrying a
+// 256px drawing. The shell is a patch of a sphere, so the whole canvas maps
+// onto the face: left of the canvas is the face's left as you look at it.
+const PAINT_PX = 256;
+const PAINT_R = 0.1325;
+const PAINT_PHI = 1.05;     // half-width of the patch, radians around the head
+const PAINT_THETA = 0.95;   // half-height
+const PAINT_KEY = "bodyPlaygroundFacePaint";
+const PAINT_MAX = 150000;   // chars of image data accepted from other players
+
+function makePaintLayer() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = PAINT_PX;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.6 });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(PAINT_R, 40, 32,
+    Math.PI / 2 - PAINT_PHI, 2 * PAINT_PHI, Math.PI / 2 - PAINT_THETA, 2 * PAINT_THETA), mat);
+  mesh.renderOrder = 2;   // after the (slightly see-through) head
+  return { canvas, ctx: canvas.getContext("2d", { willReadFrequently: true }), tex, mesh };
+}
+
+// Where a point on the head (head-local metres) lands on the paint canvas.
+function paintPx(x, y, z) {
+  const r = Math.hypot(x, y, z);
+  const theta = Math.acos(y / r), phi = Math.atan2(z, -x);
+  return [(phi - (Math.PI / 2 - PAINT_PHI)) / (2 * PAINT_PHI) * PAINT_PX,
+          (theta - (Math.PI / 2 - PAINT_THETA)) / (2 * PAINT_THETA) * PAINT_PX];
+}
+
+function paintIsEmpty(paint) {
+  const d = paint.ctx.getImageData(0, 0, PAINT_PX, PAINT_PX).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i]) return false;
+  return true;
+}
+
+function paintToData(paint) {
+  return paintIsEmpty(paint) ? "" : paint.canvas.toDataURL("image/webp", 0.85);
+}
+
+// Untrusted when it comes from another player: only image data URLs, size
+// capped, and only ever drawn as pixels.
+function paintFromData(paint, data) {
+  const seq = paint.seq = (paint.seq || 0) + 1;
+  paint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
+  paint.tex.needsUpdate = true;
+  if (typeof data !== "string" || !/^data:image\/(png|webp);base64,/.test(data) || data.length > PAINT_MAX) return Promise.resolve();
+  return new Promise((done) => {
+    const img = new Image();
+    img.onload = () => {
+      if (seq !== paint.seq) return done();   // a newer face arrived meanwhile
+      paint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
+      paint.ctx.drawImage(img, 0, 0, PAINT_PX, PAINT_PX);
+      paint.tex.needsUpdate = true;
+      done();
+    };
+    img.onerror = () => done();
+    img.src = data;
+  });
+}
+
+function setFacePlain(face, plain) {
+  for (const e of face.eyes) e.visible = !plain;
+  face.mouth.visible = !plain;
+}
+
+function buildFace() {
+  const group = new THREE.Group();
+  const paint = makePaintLayer();
+  group.add(paint.mesh);
+  const dark = new THREE.MeshStandardMaterial({ color: 0x141826, roughness: 0.45 });
+  const eyes = [];
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.021, 12, 10), dark);
+    eye.position.set(side * 0.045, -0.015, 0.117);
+    group.add(eye);
+    eyes.push(eye);
+  }
+  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 10),
+    new THREE.MeshStandardMaterial({ color: 0x2a1420, roughness: 0.6 }));
+  mouth.position.set(0, -0.072, 0.104);
+  mouth.scale.set(1.25, 0.12, 0.45);
+  group.add(mouth);
+  return { group, eyes, mouth, paint, open: 0, blinkIn: 2 + Math.random() * 3, blinkT: 0 };
+}
+
+function animateFace(face, level, dt) {
+  // Opens fast and closes a touch slower — the way a jaw actually moves.
+  const k = 1 - Math.exp(-dt / (level > face.open ? 0.035 : 0.09));
+  face.open += k * (level - face.open);
+  const o = face.open;
+  face.mouth.scale.set(1.25 - 0.3 * o, 0.12 + 0.95 * o, 0.45);
+  face.mouth.position.y = -0.072 - 0.012 * o;
+  // A blink every few seconds: a face that never blinks looks dead.
+  face.blinkIn -= dt;
+  if (face.blinkIn <= 0) { face.blinkT = 0.13; face.blinkIn = 2.2 + Math.random() * 3.5; }
+  face.blinkT = Math.max(0, face.blinkT - dt);
+  const ey = face.blinkT > 0 ? 0.15 : 1;
+  for (const e of face.eyes) e.scale.y = ey;
+}
+
+localFace = buildFace();
+headMesh.add(localFace.group);
+
+// ---------------------------------------------------------------------------
+// Talking — your microphone opens and closes the avatar's mouth
+// ---------------------------------------------------------------------------
+const TALK_KEY = "bodyPlaygroundTalk";
+const voice = {
+  on: false, stream: null, ctx: null, analyser: null, buf: null,
+  level: 0, floor: 0.008, pending: null,
+};
+
+function audioCtx() {
+  if (!voice.ctx) voice.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (voice.ctx.state === "suspended") voice.ctx.resume().catch(() => {});
+  return voice.ctx;
+}
+// Browsers start audio suspended until you interact with the page; the first
+// click or key press after that wakes it.
+for (const ev of ["pointerdown", "keydown"]) {
+  window.addEventListener(ev, () => { if (voice.ctx && voice.ctx.state === "suspended") voice.ctx.resume().catch(() => {}); });
+}
+
+function micLive() {
+  return !!voice.stream && voice.stream.getAudioTracks().some((t) => t.readyState === "live");
+}
+
+async function ensureMic() {
+  if (micLive()) return voice.stream;
+  if (!voice.pending) {
+    voice.pending = navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    }).then((s) => {
+      voice.stream = s;
+      const ctx = audioCtx();
+      voice.analyser = ctx.createAnalyser();
+      voice.analyser.fftSize = 1024;
+      voice.buf = new Float32Array(voice.analyser.fftSize);
+      ctx.createMediaStreamSource(s).connect(voice.analyser);   // analysis only — never to the speakers
+      return s;
+    }).catch(() => null).finally(() => { voice.pending = null; });
+  }
+  return voice.pending;
+}
+
+async function setTalk(on, persist = true) {
+  if (on && !(await ensureMic())) {
+    voice.on = false;
+    showToast("Microphone blocked — allow it from the icon in the address bar");
+    syncVoiceUI();
+    return false;
+  }
+  voice.on = on;
+  if (voice.stream) for (const t of voice.stream.getAudioTracks()) t.enabled = on;
+  if (on) refreshOutgoingAudio();
+  // Outside a room an unused mic is released entirely: no recording light.
+  if (!on && !net.peer && voice.stream) {
+    for (const t of voice.stream.getTracks()) t.stop();
+    voice.stream = null;
+    voice.analyser = null;
+  }
+  if (persist) { try { localStorage.setItem(TALK_KEY, on ? "1" : "0"); } catch (e) { /* private mode */ } }
+  syncVoiceUI();
+  return on;
+}
+
+function sampleVoice() {
+  if (voice.demo != null) { voice.level = voice.demo; return; }   // ?demo&mouth=…
+  let target = 0;
+  if (voice.on && voice.analyser) {
+    voice.analyser.getFloatTimeDomainData(voice.buf);
+    let sum = 0;
+    for (let i = 0; i < voice.buf.length; i++) sum += voice.buf[i] * voice.buf[i];
+    const rms = Math.sqrt(sum / voice.buf.length);
+    // Room hum and fan noise set a floor that rises slowly and drops fast, so
+    // silence closes the mouth in any room without a sensitivity setting.
+    voice.floor += (rms < voice.floor ? 0.3 : 0.003) * (rms - voice.floor);
+    target = Math.min(Math.max((rms - voice.floor * 1.6) * 16, 0), 1);
+  }
+  voice.level = target;   // animateFace does the smoothing
+}
+
+// ---------------------------------------------------------------------------
+// Stream / webcam mode
+// ---------------------------------------------------------------------------
+function saveStream() {
+  try { localStorage.setItem(STREAM_KEY, JSON.stringify({ bg: streamBg, cam: streamCam })); } catch (e) { /* private mode */ }
+}
+function setStreamBg(bg, persist = true) {
+  if (!STREAM_BGS.includes(bg)) return;
+  streamBg = bg;
+  applySceneLook();
+  if (persist) saveStream();
+  syncStreamUI();
+}
+function setStreamCam(cam, persist = true) {
+  if (!STREAM_CAMS.includes(cam)) return;
+  streamCam = cam;
+  if (persist) saveStream();
+  syncStreamUI();
+}
+function setCleanView(on) {
+  cleanView = on;
+  document.body.classList.toggle("clean", on);
+  if (on) { setPanelOpen(false); closeSidePanels(); }
+}
+
+const CAM_HOME = { pos: camera.position.clone(), look: new THREE.Vector3(0, 1.1, 0), fov: 55 };
+const camLook = CAM_HOME.look.clone();
+const _camPos = new THREE.Vector3();
+const _camTgt = new THREE.Vector3();
+const _anchor = new THREE.Vector3();
+const _head = new THREE.Vector3();
+
+// Where you are in the arena right now: your hips when tracked, else your spot.
+function avatarSpot(out) {
+  if (smoothed) out.addVectors(smoothed[L.L_HIP], smoothed[L.R_HIP]).multiplyScalar(0.5);
+  else out.set(PLAYER_X + walkX, 0.9, PLAYER_Z + walkZ);
+  return out;
+}
+
+function updateStreamCamera(dt) {
+  let fov = CAM_HOME.fov;
+  if (streamCam === "full") {
+    _camPos.copy(CAM_HOME.pos);
+    _camTgt.copy(CAM_HOME.look);
+  } else if (streamCam === "face") {
+    // Facecam: your avatar's head and a little shoulder, straight on. It
+    // follows the head itself, so crouching, jumping and walking stay framed.
+    headMesh.getWorldPosition(_head);
+    _camPos.set(_head.x, _head.y + 0.03, _head.z + 0.85);
+    _camTgt.set(_head.x, _head.y - 0.03, _head.z);
+    fov = 34;
+  } else {
+    avatarSpot(_anchor);
+    if (streamCam === "follow") {
+      // The Room view, carried along with you as you walk.
+      _camPos.set(_anchor.x, CAM_HOME.pos.y, _anchor.z + CAM_HOME.pos.z - PLAYER_Z);
+      _camTgt.set(_anchor.x, CAM_HOME.look.y, _anchor.z - PLAYER_Z);
+    } else {
+      // Close-up: upper body, like an ordinary webcam. Heights are measured
+      // from your hips so the framing fits tall and short players alike.
+      _camPos.set(_anchor.x, _anchor.y + 0.62, _anchor.z + 1.8);
+      _camTgt.set(_anchor.x, _anchor.y + 0.48, _anchor.z);
+      fov = 38;
+    }
+  }
+  const k = 1 - Math.exp(-dt / 0.3);
+  camera.position.lerp(_camPos, k);
+  camLook.lerp(_camTgt, k);
+  camera.lookAt(camLook);
+  if (Math.abs(camera.fov - fov) > 0.01) {
+    camera.fov += (fov - camera.fov) * k;
+    camera.updateProjectionMatrix();
+  }
+}
+
+// Close-up and facecam are webcam shots, so anything standing between the
+// camera and you fades to a ghost — otherwise on the bowling map the pins wall off your body.
+const FADE_OPACITY = 0.2;
+const FADE_CORRIDOR = 0.75;   // m either side of the camera-to-you line
+// On a green or clear background a see-through pin would smear the key, so
+// there they're hidden outright.
+const fadedMats = new Set();
+const hiddenBlockers = new Set();
+function fadeBlockers() {
+  for (const m of fadedMats) {
+    const b = m.userData.fadeBase;
+    m.opacity = b.opacity;
+    m.transparent = b.transparent;
+    m.depthWrite = b.depthWrite;
+  }
+  fadedMats.clear();
+  for (const o of hiddenBlockers) o.visible = true;
+  hiddenBlockers.clear();
+  if (streamCam !== "close" && streamCam !== "face") return;
+  avatarSpot(_anchor);
+  const cx = camera.position.x, cz = camera.position.z;
+  let dx = _anchor.x - cx, dz = _anchor.z - cz;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.3) return;
+  dx /= dist;
+  dz /= dist;
+  for (const e of pins.concat(props)) {
+    const px = e.mesh.position.x - cx, pz = e.mesh.position.z - cz;
+    const along = px * dx + pz * dz;
+    if (along < 0.05 || along > dist - 0.3) continue;   // behind the camera, or not in front of you
+    if (Math.abs(px * dz - pz * dx) > FADE_CORRIDOR) continue;
+    if (streamBg !== "scene") {
+      if (e.mesh.visible) { e.mesh.visible = false; hiddenBlockers.add(e.mesh); }
+      continue;
+    }
+    e.mesh.traverse((o) => {
+      if (!o.material) return;
+      for (const m of [].concat(o.material)) {
+        if (!m.userData.fadeBase) m.userData.fadeBase = { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite };
+        m.transparent = true;
+        m.opacity = FADE_OPACITY * m.userData.fadeBase.opacity;
+        m.depthWrite = false;
+        fadedMats.add(m);
+      }
+    });
+  }
+}
+
+function obsLink() {
+  const base = location.href.split(/[?#]/)[0];
+  return `${base}?stream&bg=${streamBg}&cam=${streamCam}${voice.on ? "&talk=1" : ""}`;
+}
+
+// ---------------------------------------------------------------------------
+// Insert — drop things into the playground
+// ---------------------------------------------------------------------------
+const ITEMS = [
+  { id: "ball", label: "⚽ Ball" },
+  { id: "beach", label: "🏐 Beach ball" },
+  { id: "block", label: "🟦 Block" },
+  { id: "crate", label: "📦 Crate" },
+  { id: "pin", label: "🎳 Pin" },
+  { id: "domino", label: "▮ Domino" },
+  { id: "tower", label: "🧱 Tower" },
+  { id: "balloon", label: "🎈 Balloon" },
+];
+const INSERT_MAX = 140;   // bodies; past this the oldest go, or physics bogs down
+let insertSize = 1;
+let lastPick = { kind: "ball", extra: null };
+const bright = () => new THREE.Color().setHSL(Math.random(), 0.72, 0.58).getHex();
+
+const bouncyMat = new CANNON.Material("bouncy");
+world.addContactMaterial(new CANNON.ContactMaterial(groundMat, bouncyMat, { friction: 0.3, restitution: 0.75 }));
+world.addContactMaterial(new CANNON.ContactMaterial(limbMat, bouncyMat, { friction: 0.2, restitution: 0.6 }));
+world.addContactMaterial(new CANNON.ContactMaterial(propMat, bouncyMat, { friction: 0.3, restitution: 0.5 }));
+
+// Balloons lift on every physics substep: forces are cleared after each one,
+// so a single push per frame would depend on how many substeps happened to run.
+const _lift = new CANNON.Vec3();
+world.addEventListener("preStep", () => {
+  for (const f of floaters) {
+    const up = f.body.position.y < f.ceiling ? 1.1 : 0.96;   // rise, then hover just below
+    _lift.set(0, -world.gravity.y * f.body.mass * up, 0);
+    f.body.applyForce(_lift);
+  }
+});
+
+function playerXZ() {
+  avatarSpot(_anchor);
+  return [_anchor.x, _anchor.z];
+}
+
+// Inside the walls, and never inside you.
+function safeSpot(x, z) {
+  const [px, pz] = playerXZ();
+  const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz);
+  if (d < 0.55) {
+    const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0;
+    x = px + ux * 0.55;
+    z = pz + uz * 0.55;
+  }
+  const lim = ARENA - 0.35;
+  return [clampTo(x, -lim, lim), clampTo(z, -lim, lim)];
+}
+
+// No spot picked: just beside you, a little in front, within arm's reach.
+function dropSpot() {
+  const [px, pz] = playerXZ();
+  const side = Math.random() < 0.5 ? -1 : 1;
+  return safeSpot(px + side * (0.5 + Math.random() * 0.2), pz + 0.25 + Math.random() * 0.25);
+}
+
+function addProp(body, mesh, list = props) {
+  body.allowSleep = false;
+  world.addBody(body);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.position.copy(body.position);
+  mesh.quaternion.copy(body.quaternion);
+  scene.add(mesh);
+  const entry = { body, mesh };
+  list.push(entry);
+  return entry;
+}
+
+function addBox(x, y, z, w, h, d, material, mass, yaw = 0) {
+  const body = new CANNON.Body({
+    mass, material: propMat,
+    shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)),
+    position: new CANNON.Vec3(x, y, z),
+  });
+  body.quaternion.setFromEuler(0, yaw, 0);
+  body.linearDamping = 0.2;
+  body.angularDamping = 0.25;
+  return addProp(body, new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material));
+}
+
+function canvasTexture(w, h, draw) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  draw(c.getContext("2d"), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+let crateTex = null, beachTex = null;
+function getCrateTex() {
+  if (!crateTex) {
+    crateTex = canvasTexture(256, 256, (g, w, h) => {
+      g.fillStyle = "#b9824a";
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 6; i++) {
+        g.fillStyle = i % 2 ? "#a8743f" : "#c48f56";
+        g.fillRect(0, (i * h) / 6, w, h / 6 - 3);
+      }
+      g.strokeStyle = "#7a4f26";
+      g.lineWidth = 18;
+      g.strokeRect(9, 9, w - 18, h - 18);
+      g.lineWidth = 14;
+      g.beginPath(); g.moveTo(16, 16); g.lineTo(w - 16, h - 16); g.stroke();
+    });
+  }
+  return crateTex;
+}
+function getBeachTex() {
+  if (!beachTex) {
+    beachTex = canvasTexture(512, 256, (g, w, h) => {
+      const cols = ["#ff4d4d", "#ffffff", "#ffc93c", "#ffffff", "#4f9dff", "#ffffff"];
+      cols.forEach((c, i) => { g.fillStyle = c; g.fillRect((i * w) / cols.length, 0, w / cols.length + 1, h); });
+    });
+  }
+  return beachTex;
+}
+
+function roundRectPath(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+function signTexture(text) {
+  return canvasTexture(1024, 512, (g, w, h) => {
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = "#4f7cff";
+    g.lineWidth = 30;
+    g.strokeRect(15, 15, w - 30, h - 30);
+    g.fillStyle = "#141826";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    let size = 230;
+    do {
+      g.font = `800 ${size}px system-ui, "Segoe UI", sans-serif`;
+      size -= 10;
+    } while (g.measureText(text).width > w - 120 && size > 40);
+    g.fillText(text, w / 2, h / 2 + 10);
+  });
+}
+
+// Pictures are printed onto a white card. A box face can't be see-through
+// without showing the box's own insides, and on a card a transparent logo
+// simply reads as a sticker.
+const picTexCache = new Map();
+function pictureTexture(p) {
+  if (picTexCache.has(p.id)) return picTexCache.get(p.id);
+  const img = p.img;
+  const ratio = clampTo(img.naturalHeight / img.naturalWidth, 0.33, 3);
+  const W = 512, H = Math.round(W * ratio), pad = 22;
+  const tex = canvasTexture(W, H, (g, w, h) => {
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, w, h);
+    g.drawImage(img, pad, pad, w - pad * 2, h - pad * 2);
+  });
+  picTexCache.set(p.id, tex);
+  return tex;
+}
+
+function addCard(x, z, s, tex, edgeColor) {
+  const aspect = tex.image.width / tex.image.height;
+  let h = 0.62 * s, w = h * aspect;
+  if (w > 1.0 * s) { w = 1.0 * s; h = w / aspect; }   // wide ones are capped in width
+  const d = 0.05 * s;
+  const face = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
+  const edge = new THREE.MeshStandardMaterial({ color: edgeColor, roughness: 0.6 });
+  // BoxGeometry faces: +x, -x, +y, -y, +z (toward the camera), -z.
+  return addBox(x, h / 2 + 0.002, z, w, h, d, [edge, edge, edge, edge, face, face], 0.35 * s);
+}
+
+function buildItem(kind, x, z, s, extra) {
+  const out = [];
+  const drop = 1.5;   // most things fall in from about head height
+  const mat = (o) => new THREE.MeshStandardMaterial(o);
+  if (kind === "ball") {
+    const r = 0.16 * s;
+    const body = new CANNON.Body({ mass: 0.4 * s, material: propMat, shape: new CANNON.Sphere(r), position: new CANNON.Vec3(x, drop, z) });
+    body.linearDamping = 0.25; body.angularDamping = 0.25;
+    out.push(addProp(body, new THREE.Mesh(new THREE.SphereGeometry(r, 22, 16), mat({ color: bright(), roughness: 0.35 }))));
+  } else if (kind === "beach") {
+    const r = 0.3 * s;
+    const body = new CANNON.Body({ mass: 0.12 * s, material: bouncyMat, shape: new CANNON.Sphere(r), position: new CANNON.Vec3(x, drop + 0.3, z) });
+    body.linearDamping = 0.35; body.angularDamping = 0.3;
+    out.push(addProp(body, new THREE.Mesh(new THREE.SphereGeometry(r, 28, 20), mat({ map: getBeachTex(), roughness: 0.4 }))));
+  } else if (kind === "block") {
+    const a = 0.3 * s;
+    out.push(addBox(x, drop, z, a, a, a, mat({ color: bright(), roughness: 0.5 }), 0.45 * s));
+  } else if (kind === "crate") {
+    const a = 0.42 * s;
+    out.push(addBox(x, drop, z, a, a, a, mat({ map: getCrateTex(), roughness: 0.8 }), 0.9 * s));
+  } else if (kind === "pin") {
+    const e = makePin(x, z, s);   // stood up on the floor: a dropped pin just falls over
+    pins.push(e);
+    out.push(e);
+  } else if (kind === "domino") {
+    const h = 0.5 * s;
+    out.push(addBox(x, h / 2, z, 0.24 * s, h, 0.045 * s, mat({ color: bright(), roughness: 0.45 }), 0.3 * s));
+  } else if (kind === "tower") {
+    const bw = 0.36 * s, bh = 0.12 * s, bd = 0.12 * s;
+    const pal = [0xff8a5c, 0xffc93c, 0x6be49a, 0x62c9ff, 0xb98aff];
+    for (let lv = 0; lv < 6; lv++) {
+      const yaw = lv % 2 ? Math.PI / 2 : 0;
+      for (let i = -1; i <= 1; i++) {
+        const off = i * bd * 1.05;
+        out.push(addBox(yaw ? x + off : x, bh / 2 + lv * bh, yaw ? z : z + off, bw, bh, bd,
+          mat({ color: pal[lv % pal.length], roughness: 0.55 }), 0.35 * s, yaw));
+      }
+    }
+  } else if (kind === "balloon") {
+    const r = 0.2 * s;
+    const body = new CANNON.Body({ mass: 0.04 * s, material: propMat, shape: new CANNON.Sphere(r), position: new CANNON.Vec3(x, 0.9, z) });
+    body.linearDamping = 0.65; body.angularDamping = 0.9;
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 22, 16), mat({ color: bright(), roughness: 0.25 }));
+    mesh.scale.y = 1.15;
+    mesh.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -r, 0), new THREE.Vector3(0, -r - 0.5 * s, 0)]),
+      new THREE.LineBasicMaterial({ color: 0xdddddd })
+    ));
+    out.push(addProp(body, mesh));
+    floaters.push({ body, ceiling: 2.3 + Math.random() * 0.6 });
+  } else if (kind === "text") {
+    out.push(addCard(x, z, s, signTexture(String(extra || "Hello").trim().slice(0, 24) || "Hello"), 0xffffff));
+  } else if (kind === "picture") {
+    const p = pics.find((q) => q.id === extra);
+    if (p) out.push(addCard(x, z, s, pictureTexture(p), 0x2a3049));
+  }
+  return out;
+}
+
+function spawnItem(kind, at = null, extra = null) {
+  if (kind === "picture") {
+    const p = pics.find((q) => q.id === extra);
+    if (!p) return [];
+    if (!p.img.complete || !p.img.naturalWidth) {   // still decoding: try again when ready
+      p.img.decode().then(() => spawnItem(kind, at, extra)).catch(() => {});
+      return [];
+    }
+  }
+  const [x, z] = at ? safeSpot(at.x, at.z) : dropSpot();
+  const entries = buildItem(kind, x, z, insertSize, extra);
+  if (!entries.length) return entries;
+  insertStack.push(entries);
+  lastPick = { kind, extra };
+  trimInserts();
+  updateScore();
+  syncInsertUI();
+  return entries;
+}
+
+function removeEntries(entries) {
+  for (const e of entries) {
+    for (const list of [pins, props]) {
+      const i = list.indexOf(e);
+      if (i >= 0) list.splice(i, 1);
+    }
+    const f = floaters.findIndex((q) => q.body === e.body);
+    if (f >= 0) floaters.splice(f, 1);
+    if (golf.ball === e) golf.ball = null;
+    disposeEntry(e);
+  }
+}
+
+function undoInsert() {
+  const last = insertStack.pop();
+  if (!last) return false;
+  removeEntries(last);
+  updateScore();
+  return true;
+}
+
+function trimInserts() {
+  let n = insertStack.reduce((a, g) => a + g.length, 0);
+  let trimmed = false;
+  while (n > INSERT_MAX && insertStack.length > 1) {
+    const g = insertStack.shift();
+    n -= g.length;
+    removeEntries(g);
+    trimmed = true;
+  }
+  if (trimmed) showToast("That's a lot of stuff — cleared out the oldest things");
+}
+
+// Your pictures, kept in this browser (shrunk, so a dozen fit comfortably).
+const PICS_KEY = "bodyPlaygroundPics";
+const PICS_MAX = 12;
+let pics = [];
+function decodeImg(data) {
+  const im = new Image();
+  im.src = data;
+  return im;
+}
+function loadPics() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PICS_KEY) || "[]");
+    pics = saved.filter((p) => p && typeof p.id === "string" && typeof p.data === "string" && p.data.startsWith("data:image/"))
+      .slice(0, PICS_MAX).map((p) => ({ id: p.id, data: p.data, img: decodeImg(p.data), temp: false }));
+  } catch (e) { pics = []; }
+}
+function savePics() {
+  try {
+    localStorage.setItem(PICS_KEY, JSON.stringify(pics.filter((p) => !p.temp).map(({ id, data }) => ({ id, data }))));
+    return true;
+  } catch (e) { return false; }
+}
+function addPicture(data, temp = false) {
+  const p = { id: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data, img: decodeImg(data), temp };
+  pics.unshift(p);
+  while (pics.length > PICS_MAX) dropPictureCache(pics.pop().id);
+  if (!temp && !savePics()) showToast("Picture added for now, but storage is full — it won't be kept. Remove one to make room.");
+  renderThumbs();
+  return p;
+}
+function dropPictureCache(id) {
+  const t = picTexCache.get(id);
+  if (t) t.dispose();
+  picTexCache.delete(id);
+}
+function removePicture(id) {
+  pics = pics.filter((p) => p.id !== id);
+  dropPictureCache(id);
+  savePics();
+  renderThumbs();
+}
+async function addPictureFromFile(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = new Image();
+    im.src = url;
+    await im.decode();
+    const k = Math.min(1, 360 / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(im.naturalWidth * k));
+    c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    let data = c.toDataURL("image/webp", 0.86);
+    if (!data.startsWith("data:image/webp")) data = c.toDataURL("image/png");
+    return addPicture(data);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const insertPanel = document.getElementById("insert-panel");
+const insItemsEl = document.getElementById("ins-items");
+const insThumbsEl = document.getElementById("ins-thumbs");
+const insText = document.getElementById("ins-text");
+
+ITEMS.forEach((it, i) => {
+  const b = document.createElement("button");
+  b.className = "ins-item";
+  b.dataset.kind = it.id;
+  b.textContent = it.label;
+  const key = document.createElement("span");
+  key.className = "key";
+  key.textContent = String(i + 1);
+  b.appendChild(key);
+  b.addEventListener("click", () => spawnItem(it.id));
+  insItemsEl.appendChild(b);
+});
+
+function renderThumbs() {
+  insThumbsEl.textContent = "";
+  if (!pics.length) {
+    const d = document.createElement("div");
+    d.className = "ins-empty";
+    d.textContent = "No pictures yet — upload a logo, an emote, a photo…";
+    insThumbsEl.appendChild(d);
+    return;
+  }
+  for (const p of pics) {
+    const b = document.createElement("button");
+    b.className = "ins-thumb";
+    b.title = "Drop this picture in";
+    b.style.backgroundImage = `url("${p.data}")`;
+    b.addEventListener("click", () => spawnItem("picture", null, p.id));
+    const x = document.createElement("span");
+    x.className = "x";
+    x.textContent = "×";
+    x.title = "Remove this picture";
+    x.addEventListener("click", (ev) => { ev.stopPropagation(); removePicture(p.id); });
+    b.appendChild(x);
+    insThumbsEl.appendChild(b);
+  }
+}
+
+function syncInsertUI() {
+  for (const b of document.querySelectorAll("#ins-size button")) b.classList.toggle("active", +b.dataset.v === insertSize);
+  for (const b of insItemsEl.children) b.classList.toggle("active", b.dataset.kind === lastPick.kind);
+}
+
+for (const b of document.querySelectorAll("#ins-size button")) {
+  b.addEventListener("click", () => { insertSize = +b.dataset.v; syncInsertUI(); });
+}
+document.getElementById("ins-upload").addEventListener("change", async (e) => {
+  const files = [...e.target.files].filter((f) => f.type.startsWith("image/")).slice(0, 6);
+  e.target.value = "";
+  for (const f of files) {
+    try { spawnItem("picture", null, (await addPictureFromFile(f)).id); }
+    catch (err) { showToast("Couldn't read that picture"); }
+  }
+});
+function addSign() {
+  const t = insText.value.trim();
+  if (!t) { insText.focus(); return; }
+  spawnItem("text", null, t);
+  insText.value = "";
+}
+document.getElementById("ins-text-add").addEventListener("click", addSign);
+insText.addEventListener("keydown", (e) => { if (e.key === "Enter") addSign(); });
+document.getElementById("ins-undo").addEventListener("click", undoInsert);
+
+// Click the floor to drop another of whatever you picked last.
+const raycaster = new THREE.Raycaster();
+const _ndc = new THREE.Vector2();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _hit = new THREE.Vector3();
+gameCanvas.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || cleanView || !insertPanel.classList.contains("open")) return;
+  const r = gameCanvas.getBoundingClientRect();
+  _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(_ndc, camera);
+  if (raycaster.ray.intersectPlane(floorPlane, _hit)) spawnItem(lastPick.kind, { x: _hit.x, z: _hit.z }, lastPick.extra);
+});
+
+loadPics();
+renderThumbs();
+syncInsertUI();
+
+// ---------------------------------------------------------------------------
+// Side panels (Insert, Voice, Stream) — one open at a time, Avatar included
+// ---------------------------------------------------------------------------
+const SIDE_PANELS = ["insert-panel", "voice-panel", "stream-panel", "paint-panel"];
+function closeSidePanels() {
+  for (const id of SIDE_PANELS) document.getElementById(id).classList.remove("open");
+  document.body.classList.remove("placing");
+}
+function toggleSidePanel(id) {
+  const el = document.getElementById(id);
+  const open = !el.classList.contains("open");
+  closeSidePanels();
+  document.getElementById("custom-panel").classList.remove("open");
+  if (open) el.classList.add("open");
+  document.body.classList.toggle("placing", open && id === "insert-panel");
+  if (open && id === "voice-panel") syncVoiceUI();
+  if (open && id === "paint-panel") drawPaintGuide();
+}
+for (const b of document.querySelectorAll(".sp-close")) b.addEventListener("click", closeSidePanels);
+document.getElementById("insert-btn").addEventListener("click", () => toggleSidePanel("insert-panel"));
+document.getElementById("voice-btn").addEventListener("click", () => toggleSidePanel("voice-panel"));
+document.getElementById("stream-btn").addEventListener("click", () => toggleSidePanel("stream-panel"));
+
+for (const b of document.querySelectorAll("#st-bg button")) b.addEventListener("click", () => setStreamBg(b.dataset.v));
+for (const b of document.querySelectorAll("#st-cam button")) b.addEventListener("click", () => setStreamCam(b.dataset.v));
+document.getElementById("st-clean").addEventListener("click", () => setCleanView(true));
+document.getElementById("st-copy").addEventListener("click", async () => {
+  const link = obsLink();
+  const shown = document.getElementById("st-link");
+  shown.textContent = link;
+  shown.style.display = "block";
+  try { await navigator.clipboard.writeText(link); showToast("OBS link copied"); }
+  catch (e) { showToast("Copy the link shown below the button"); }
+});
+function syncStreamUI() {
+  for (const b of document.querySelectorAll("#st-bg button")) b.classList.toggle("active", b.dataset.v === streamBg);
+  for (const b of document.querySelectorAll("#st-cam button")) b.classList.toggle("active", b.dataset.v === streamCam);
+  document.getElementById("face-btn").classList.toggle("on", streamCam === "face");
+}
+syncStreamUI();
+
+// Facecam (F): the camera on your avatar's face. Turning it off goes back to
+// whichever camera you had before.
+let camBeforeFace = "full";
+function toggleFacecam(persist = true) {
+  if (streamCam === "face") setStreamCam(camBeforeFace, persist);
+  else { camBeforeFace = streamCam; setStreamCam("face", persist); }
+}
+document.getElementById("face-btn").addEventListener("click", () => toggleFacecam());
+document.getElementById("hide-btn").addEventListener("click", (e) => { e.currentTarget.blur(); setCleanView(true); });
+
+// ---------------------------------------------------------------------------
+// Face paint panel — you draw straight onto the texture your face wears
+// ---------------------------------------------------------------------------
+const myPaint = localFace.paint;
+const PAINT_COLORS = ["#ff3b7a", "#ff8a00", "#ffd60a", "#2ecc71", "#00b4ff", "#7b5cff", "#ffffff", "#111111"];
+const paintState = { color: PAINT_COLORS[0], size: 7, erase: false, last: null, undo: [] };
+myPaint.canvas.id = "fp-paint";
+document.getElementById("fp-wrap").appendChild(myPaint.canvas);
+
+function drawPaintGuide() {
+  const g = document.getElementById("fp-guide").getContext("2d");
+  g.fillStyle = look.skin;
+  g.fillRect(0, 0, PAINT_PX, PAINT_PX);
+  g.fillStyle = "rgba(20,24,38,.35)";
+  for (const side of [-1, 1]) {
+    const [x, y] = paintPx(side * 0.045, -0.015, 0.117);
+    g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.fill();
+  }
+  const [mx, my] = paintPx(0, -0.072, 0.104);
+  g.beginPath(); g.ellipse(mx, my, 20, 5, 0, 0, Math.PI * 2); g.fill();
+}
+
+function paintStroke(x0, y0, x1, y1) {
+  const c = myPaint.ctx;
+  c.globalCompositeOperation = paintState.erase ? "destination-out" : "source-over";
+  c.strokeStyle = paintState.color;
+  c.lineWidth = paintState.size * (paintState.erase ? 2 : 1);
+  c.lineCap = c.lineJoin = "round";
+  c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+  c.globalCompositeOperation = "source-over";
+  myPaint.tex.needsUpdate = true;
+}
+
+// Expressions: one drawing per face, worn one at a time. E flips through the
+// ones you've drawn; Shift+1-6 jumps straight to one.
+const EXPRESSIONS = ["Normal", "Happy", "Sad", "Angry", "Wow", "Silly"];
+const FACES_KEY = "bodyPlaygroundFaces";
+const faceSlots = EXPRESSIONS.map(() => ({ data: "", plain: false }));
+let faceActive = 0;
+
+function saveFaces() {
+  try { localStorage.setItem(FACES_KEY, JSON.stringify({ active: faceActive, faces: faceSlots })); } catch (e) { /* full or private */ }
+}
+function sendFace() {
+  const f = faceSlots[faceActive];
+  netSend({ t: "paint", d: f.data, plain: f.plain });
+}
+
+function paintChanged() {
+  faceSlots[faceActive].data = paintToData(myPaint);
+  saveFaces();
+  sendFace();
+  syncPaintUI();
+}
+
+function setExpression(i, persist = true) {
+  if (!(i >= 0 && i < EXPRESSIONS.length)) return;
+  if (i !== faceActive) faceSlots[faceActive].data = paintToData(myPaint);
+  faceActive = i;
+  paintState.undo.length = 0;
+  paintState.last = null;
+  const load = paintFromData(myPaint, faceSlots[i].data);
+  setFacePlain(localFace, faceSlots[i].plain);
+  if (persist) saveFaces();
+  sendFace();
+  syncPaintUI();
+  return load;
+}
+
+function cycleExpression(dir) {
+  const ready = EXPRESSIONS.map((_, i) => i).filter((i) => i === 0 || faceSlots[i].data || faceSlots[i].plain);
+  if (ready.length < 2) { showToast("Draw more faces in Face paint (P), then E switches between them"); return; }
+  const at = ready.indexOf(faceActive);
+  const next = ready[((at < 0 ? 0 : at) + dir + ready.length) % ready.length];
+  setExpression(next);
+  showToast(`Face: ${EXPRESSIONS[next]}`);
+}
+
+const paintAt = (e) => {
+  const r = myPaint.canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * PAINT_PX, (e.clientY - r.top) / r.height * PAINT_PX];
+};
+myPaint.canvas.addEventListener("pointerdown", (e) => {
+  myPaint.canvas.setPointerCapture(e.pointerId);
+  paintState.undo.push(myPaint.ctx.getImageData(0, 0, PAINT_PX, PAINT_PX));
+  if (paintState.undo.length > 25) paintState.undo.shift();
+  const [x, y] = paintAt(e);
+  paintStroke(x, y, x + 0.01, y);
+  paintState.last = [x, y];
+});
+myPaint.canvas.addEventListener("pointermove", (e) => {
+  if (!paintState.last) return;
+  const [x, y] = paintAt(e);
+  paintStroke(paintState.last[0], paintState.last[1], x, y);
+  paintState.last = [x, y];
+});
+for (const ev of ["pointerup", "pointercancel"]) {
+  myPaint.canvas.addEventListener(ev, () => {
+    if (!paintState.last) return;
+    paintState.last = null;
+    paintChanged();
+  });
+}
+
+const fpColors = document.getElementById("fp-colors");
+const fpColorInput = document.getElementById("fp-color");
+const fpFaces = document.getElementById("fp-faces");
+const fpPlain = document.getElementById("fp-plain");
+EXPRESSIONS.forEach((name, i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.title = `Shift+${i + 1}`;
+  b.addEventListener("click", () => setExpression(i));
+  fpFaces.appendChild(b);
+});
+fpPlain.addEventListener("change", () => {
+  faceSlots[faceActive].plain = fpPlain.checked;
+  setFacePlain(localFace, fpPlain.checked);
+  saveFaces();
+  sendFace();
+  syncPaintUI();
+});
+
+function syncPaintUI() {
+  [...fpFaces.children].forEach((b, i) => {
+    b.classList.toggle("active", i === faceActive);
+    b.classList.toggle("drawn", !!(i === faceActive ? !paintIsEmpty(myPaint) : faceSlots[i].data));
+  });
+  fpPlain.checked = faceSlots[faceActive].plain;
+  for (const b of fpColors.querySelectorAll(".fp-sw")) b.classList.toggle("active", !paintState.erase && b.dataset.c === paintState.color);
+  for (const b of document.querySelectorAll("#fp-size button")) b.classList.toggle("active", +b.dataset.v === paintState.size);
+  document.getElementById("fp-erase").classList.toggle("on", paintState.erase);
+}
+for (const c of PAINT_COLORS) {
+  const b = document.createElement("button");
+  b.className = "fp-sw";
+  b.dataset.c = c;
+  b.style.background = c;
+  b.title = c;
+  b.addEventListener("click", () => { paintState.color = c; paintState.erase = false; syncPaintUI(); });
+  fpColors.insertBefore(b, fpColorInput);
+}
+fpColorInput.addEventListener("input", () => { paintState.color = fpColorInput.value; paintState.erase = false; syncPaintUI(); });
+for (const b of document.querySelectorAll("#fp-size button")) b.addEventListener("click", () => { paintState.size = +b.dataset.v; syncPaintUI(); });
+document.getElementById("fp-erase").addEventListener("click", () => { paintState.erase = !paintState.erase; syncPaintUI(); });
+document.getElementById("fp-undo").addEventListener("click", () => {
+  const prev = paintState.undo.pop();
+  if (!prev) return;
+  myPaint.ctx.putImageData(prev, 0, 0);
+  myPaint.tex.needsUpdate = true;
+  paintChanged();
+});
+document.getElementById("fp-clear").addEventListener("click", () => {
+  paintState.undo.push(myPaint.ctx.getImageData(0, 0, PAINT_PX, PAINT_PX));
+  myPaint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
+  myPaint.tex.needsUpdate = true;
+  paintChanged();
+});
+document.getElementById("paint-btn").addEventListener("click", () => toggleSidePanel("paint-panel"));
+syncPaintUI();
+try {
+  const saved = JSON.parse(localStorage.getItem(FACES_KEY) || "null");
+  if (saved && Array.isArray(saved.faces)) {
+    saved.faces.slice(0, EXPRESSIONS.length).forEach((f, i) => {
+      if (f && typeof f.data === "string") faceSlots[i].data = f.data;
+      if (f) faceSlots[i].plain = !!f.plain;
+    });
+    if (saved.active >= 0 && saved.active < EXPRESSIONS.length) faceActive = saved.active;
+  } else {
+    const old = localStorage.getItem(PAINT_KEY);   // the single drawing from before expressions
+    if (old) faceSlots[0].data = old;
+  }
+} catch (e) { /* private mode or damaged save */ }
+setExpression(faceActive, false);
+
+// ---------------------------------------------------------------------------
+// Playing together — rooms, voice chat, and each other's avatars
+// ---------------------------------------------------------------------------
+// Peer to peer: voice and poses go straight between browsers over WebRTC. The
+// free PeerJS server only matches a room code to the host's browser.
+const PROTO = 1;
+const PEER_PREFIX = "bodyplayground-v1-";
+const MAX_PLAYERS = 4;
+const NAME_KEY = "bodyPlaygroundName";
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";   // no 0/O, 1/I/L to misread
+const SLOT_X = [1.6, -1.6, 3.2, -3.2];   // where other players stand, beside you
+const POSE_SEND_MS = 50;                 // 20 updates a second
+
+function cleanName(n) {
+  return String(n == null ? "" : n).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 16) || "Player";
+}
+let myName = "Player " + Math.floor(10 + Math.random() * 90);
+try { const saved = localStorage.getItem(NAME_KEY); if (saved) myName = cleanName(saved); } catch (e) { /* private mode */ }
+
+let PeerCtor = null;
+async function loadPeerJs() {
+  if (PeerCtor) return PeerCtor;
+  // Loaded only the first time you create or join a room, so playing alone
+  // starts exactly as fast as before.
+  let mod = null;
+  for (const url of ["https://cdn.jsdelivr.net/npm/peerjs@1.5.4/+esm", "https://esm.sh/peerjs@1.5.4"]) {
+    try { mod = await import(url); break; } catch (e) { /* try the next CDN */ }
+  }
+  const P = mod && (mod.Peer || (mod.default && (mod.default.Peer || mod.default)));
+  if (typeof P !== "function") throw new Error("the voice chat library didn't load");
+  PeerCtor = P;
+  return P;
+}
+
+function makeCode() {
+  let s = "";
+  for (let i = 0; i < 5; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  return s;
+}
+
+function openPeer(Peer, id) {
+  return new Promise((resolve, reject) => {
+    const peer = id ? new Peer(id, { debug: 0 }) : new Peer({ debug: 0 });
+    const onErr = (err) => { peer.off("open", onOpen); try { peer.destroy(); } catch (e) { /* gone */ } reject(err); };
+    const onOpen = () => { peer.off("error", onErr); resolve(peer); };
+    peer.once("open", onOpen);
+    peer.once("error", onErr);
+  });
+}
+
+function niceErr(e) {
+  const t = e && e.type;
+  if (t === "network" || t === "server-error" || t === "socket-error") return "can't reach the matchmaking server — check your internet";
+  if (t === "browser-incompatible") return "this browser can't do voice chat";
+  return (e && (e.message || t)) || String(e);
+}
+
+function setNetStatus(s) {
+  net.status = s;
+  syncVoiceUI();
+}
+
+function wirePeer(peer) {
+  peer.on("connection", acceptData);
+  peer.on("call", acceptCall);
+  peer.on("error", (err) => {
+    if (err && err.type === "peer-unavailable") {
+      if (net.joining) { leaveRoom(true); setNetStatus("No room with that code. Check it and try again."); }
+      return;   // otherwise a player who already left; their own close handles it
+    }
+    setNetStatus("Voice chat problem: " + niceErr(err));
+  });
+  peer.on("disconnected", () => {
+    // Lost the matchmaking server (not your friends): keep playing, and
+    // reconnect so new players can still find the room.
+    if (net.peer === peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) { /* give up quietly */ } }
+  });
+}
+
+async function createRoom(forceCode) {
+  if (net.peer) return;
+  setNetStatus("Starting a room…");
+  try {
+    const Peer = await loadPeerJs();
+    await setTalk(true);   // talking needs your mic; listen-only if it's blocked
+    let peer = null, code = "";
+    for (let i = 0; i < 5 && !peer; i++) {
+      code = forceCode || makeCode();
+      try { peer = await openPeer(Peer, PEER_PREFIX + code); }
+      catch (e) { if (!(e && e.type === "unavailable-id") || forceCode) throw e; }
+    }
+    if (!peer) throw new Error("couldn't get a free room code");
+    net.peer = peer; net.code = code; net.isHost = true;
+    wirePeer(peer);
+    setNetStatus("Room open — give your friend the code.");
+  } catch (e) {
+    leaveRoom(true);
+    setNetStatus("Couldn't start a room: " + niceErr(e));
+  }
+}
+
+async function joinRoom(codeRaw) {
+  const code = String(codeRaw || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code.length < 4) { setNetStatus("Type the room code your friend gave you."); return; }
+  if (net.peer) return;
+  net.joining = true;
+  setNetStatus("Joining " + code + "…");
+  try {
+    const Peer = await loadPeerJs();
+    await setTalk(true);
+    const peer = await openPeer(Peer);
+    net.peer = peer; net.code = code; net.isHost = false;
+    wirePeer(peer);
+    connectTo(PEER_PREFIX + code);
+    syncVoiceUI();
+    setTimeout(() => {
+      if (net.joining && net.peer === peer) { leaveRoom(true); setNetStatus("No answer from room " + code + ". Is it still open?"); }
+    }, 15000);
+  } catch (e) {
+    leaveRoom(true);
+    setNetStatus("Couldn't join: " + niceErr(e));
+  }
+}
+
+function outgoingStream() {
+  if (voice.stream && voice.stream.getAudioTracks().length) return voice.stream;
+  // No mic: send silence, so you can still listen and see everyone.
+  if (!net.silent) net.silent = audioCtx().createMediaStreamDestination().stream;
+  return net.silent;
+}
+
+// Turning the mic on mid-call swaps it into calls that started silent.
+function refreshOutgoingAudio() {
+  const track = voice.stream && voice.stream.getAudioTracks()[0];
+  if (!track) return;
+  for (const p of net.conns.values()) {
+    const pc = p.call && p.call.peerConnection;
+    if (!pc) continue;
+    for (const s of pc.getSenders()) {
+      if (s.track && s.track.kind === "audio" && s.track !== track) s.replaceTrack(track).catch(() => {});
+    }
+  }
+}
+
+function nextSlot() {
+  const used = new Set([...net.conns.values()].map((p) => p.slot));
+  for (let i = 0; i < SLOT_X.length; i++) if (!used.has(i)) return i;
+  return 0;
+}
+
+function playerFor(id) {
+  let p = net.conns.get(id);
+  if (!p) {
+    p = {
+      id, dc: null, call: null, audio: null, name: "…", look: null, rig: null,
+      slot: nextSlot(), target: null, cur: null, mouthTarget: 0, maxMouth: 0,
+      greeted: false, localMute: false, bar: null, lastSeen: performance.now(),
+    };
+    net.conns.set(id, p);
+  }
+  return p;
+}
+
+function connectTo(id) {
+  if (!net.peer || net.conns.has(id) || id === net.peer.id) return;
+  acceptData(net.peer.connect(id, { serialization: "json" }));
+  acceptCall(net.peer.call(id, outgoingStream()), true);
+}
+
+function roomFull(id) {
+  return net.isHost && !net.conns.has(id) && net.conns.size >= MAX_PLAYERS - 1;
+}
+
+function acceptData(dc) {
+  const id = dc.peer;
+  if (roomFull(id)) {
+    dc.on("open", () => { dc.send({ t: "full" }); setTimeout(() => dc.close(), 400); });
+    return;
+  }
+  const p = playerFor(id);
+  p.dc = dc;
+  dc.on("open", () => {
+    // The host introduces newcomers to everyone else already in the room.
+    const others = net.isHost ? [...net.conns.keys()].filter((k) => k !== id) : [];
+    dc.send({ t: "hi", v: PROTO, name: myName, look: lookForNet(), peers: others });
+    dc.send({ t: "paint", d: faceSlots[faceActive].data, plain: faceSlots[faceActive].plain });
+  });
+  dc.on("data", (msg) => onNetData(p, msg));
+  dc.on("close", () => dropPlayer(id));
+  dc.on("error", () => dropPlayer(id));
+}
+
+function acceptCall(call, initiated = false) {
+  if (!initiated && roomFull(call.peer)) { call.close(); return; }
+  const p = playerFor(call.peer);
+  p.call = call;
+  if (!initiated) call.answer(outgoingStream());
+  call.on("stream", (stream) => attachRemoteAudio(p, stream));
+  call.on("error", () => { /* the data channel's close does the cleanup */ });
+}
+
+function lookForNet() {
+  return { hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body };
+}
+
+function sanitizeLook(l) {
+  const hex = (v, d) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
+  return {
+    hat: HAT_KINDS.some(([k]) => k === (l && l.hat)) ? l.hat : "none",
+    hatColor: hex(l && l.hatColor, DEFAULT_LOOK.hatColor),
+    skin: hex(l && l.skin, DEFAULT_LOOK.skin),
+    body: hex(l && l.body, DEFAULT_LOOK.body),
+  };
+}
+
+function netSend(msg) {
+  for (const p of net.conns.values()) {
+    if (p.dc && p.dc.open) { try { p.dc.send(msg); } catch (e) { /* peer going away */ } }
+  }
+}
+
+function onNetData(p, msg) {
+  if (!msg || typeof msg !== "object") return;
+  p.lastSeen = performance.now();
+  if (msg.t === "hi") {
+    p.name = cleanName(msg.name);
+    setRemoteLook(p, msg.look);
+    if (msg.v !== PROTO) setNetStatus(`${p.name} has a different version of Body Playground — update both to the same one.`);
+    if (Array.isArray(msg.peers)) {
+      for (const other of msg.peers.slice(0, MAX_PLAYERS)) if (typeof other === "string") connectTo(other);
+    }
+    if (!p.greeted) {
+      p.greeted = true;
+      if (net.joining) { net.joining = false; setNetStatus("Connected — say hi!"); }
+      showToast(`${p.name} is here`);
+    }
+    syncVoiceUI();
+  } else if (msg.t === "full") {
+    leaveRoom(true);
+    setNetStatus(`That room is full (${MAX_PLAYERS} players at most).`);
+  } else if (msg.t === "look") {
+    setRemoteLook(p, msg.look);
+  } else if (msg.t === "paint") {
+    p.paint = typeof msg.d === "string" ? msg.d : "";
+    p.plain = msg.plain === true;
+    if (p.rig) { p.paintLoad = paintFromData(p.rig.face.paint, p.paint); setFacePlain(p.rig.face, p.plain); }
+  } else if (msg.t === "name") {
+    p.name = cleanName(msg.name);
+    if (p.rig) setNameTag(p);
+    syncVoiceUI();
+  } else if (msg.t === "p" && Array.isArray(msg.p) && msg.p.length === 99) {
+    receivePose(p, msg.p, msg.m);
+  }
+}
+
+function setRemoteLook(p, l) {
+  p.look = sanitizeLook(l || {});
+  if (!p.rig) return;
+  p.rig.bodyMat.color.set(p.look.body);
+  p.rig.skinMat.color.set(p.look.skin);
+  setRemoteHat(p);
+}
+
+function setRemoteHat(p) {
+  const rig = p.rig;
+  if (rig.hat) {
+    rig.head.remove(rig.hat);
+    disposeHat(rig.hat);
+    rig.hat = null;
+  }
+  rig.hat = buildHat(p.look.hat, p.look.hatColor);
+  if (rig.hat) rig.head.add(rig.hat);
+}
+
+function nameTagTexture(name) {
+  return canvasTexture(512, 128, (g, w, h) => {
+    g.fillStyle = "rgba(14,18,30,0.82)";
+    roundRectPath(g, 4, 4, w - 8, h - 8, 40);
+    g.fill();
+    g.fillStyle = "#ffffff";
+    g.font = '700 62px system-ui, "Segoe UI", sans-serif';
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(name, w / 2, h / 2 + 4, w - 48);
+  });
+}
+
+function setNameTag(p) {
+  const m = p.rig.tag.material;
+  if (m.map) m.map.dispose();
+  m.map = nameTagTexture(p.name);
+  m.needsUpdate = true;
+}
+
+function ensureRig(p) {
+  if (p.rig) return p.rig;
+  const lk = p.look || sanitizeLook({});
+  const bodyMat = new THREE.MeshStandardMaterial({ color: lk.body, roughness: 0.5, transparent: true, opacity: 0.92 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: lk.skin, roughness: 0.4 });
+  const group = new THREE.Group();
+  const segs = SEGMENTS.map((seg) => {
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(seg.thickness / 2, 0.3, 4, 8), bodyMat);
+    m.castShadow = true;
+    group.add(m);
+    return { seg, mesh: m };
+  });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 16), skinMat);
+  head.castShadow = true;
+  group.add(head);
+  const face = buildFace();
+  head.add(face.group);
+  const handMeshes = [L.L_WRIST, L.R_WRIST].map((idx) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(HAND_R, 16, 12), skinMat);
+    m.castShadow = true;
+    group.add(m);
+    return { idx, mesh: m };
+  });
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ depthWrite: false, transparent: true }));
+  tag.scale.set(0.7, 0.175, 1);
+  tag.renderOrder = 10;
+  group.add(tag);
+  p.rig = { group, bodyMat, skinMat, segs, head, face, hands: handMeshes, hat: null, tag };
+  p.look = lk;
+  scene.add(group);
+  setNameTag(p);
+  setRemoteHat(p);
+  if (p.paint) p.paintLoad = paintFromData(face.paint, p.paint);
+  setFacePlain(face, !!p.plain);
+  return p.rig;
+}
+
+function receivePose(p, arr, m) {
+  if (!p.target) p.target = Array.from({ length: 33 }, () => new THREE.Vector3());
+  const ox = SLOT_X[p.slot] ?? SLOT_X[0];
+  for (let i = 0; i < 33; i++) {
+    const x = +arr[i * 3] / 1000, y = +arr[i * 3 + 1] / 1000, z = +arr[i * 3 + 2] / 1000;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    p.target[i].set(clampTo(x, -8, 8) + ox, clampTo(y, -1, 4), clampTo(z, -8, 8));
+  }
+  p.mouthTarget = clampTo(+m || 0, 0, 1);
+  p.maxMouth = Math.max(p.maxMouth, p.mouthTarget);
+  ensureRig(p);
+  if (!p.cur) p.cur = p.target.map((v) => v.clone());
+}
+
+// Mesh-only version of placeCapsuleLimb, for other players' avatars: their
+// physics lives in their own browser, so here they are visual only.
+function placeCapsuleMesh(mesh, a, b) {
+  const length = Math.max(a.distanceTo(b), 0.05);
+  _mid.copy(a).add(b).multiplyScalar(0.5);
+  _dir.copy(b).sub(a).normalize();
+  _quat.setFromUnitVectors(YAXIS, _dir);
+  mesh.position.copy(_mid);
+  mesh.quaternion.copy(_quat);
+  mesh.scale.set(1, length / 0.3, 1);
+}
+
+const _rSh = new THREE.Vector3();
+const _rHip = new THREE.Vector3();
+function poseRig(rig, lm) {
+  _rSh.addVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).multiplyScalar(0.5);
+  _rHip.addVectors(lm[L.L_HIP], lm[L.R_HIP]).multiplyScalar(0.5);
+  for (const s of rig.segs) {
+    if (s.seg.kind === "torso") placeCapsuleMesh(s.mesh, _rSh, _rHip);
+    else placeCapsuleMesh(s.mesh, lm[s.seg.a], lm[s.seg.b]);
+  }
+  for (const h of rig.hands) h.mesh.position.copy(lm[h.idx]);
+  rig.head.position.copy(lm[L.NOSE]);
+  _face.subVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).setY(0);
+  if (_face.lengthSq() > 1e-6) {
+    _face.cross(YAXIS);
+    if (_face.z < 0) _face.negate();
+    const yaw = Math.atan2(_face.x, _face.z);
+    rig.face.group.rotation.y = yaw;
+    if (rig.hat) rig.hat.rotation.y = yaw;
+  }
+  rig.tag.position.set(rig.head.position.x, rig.head.position.y + 0.42, rig.head.position.z);
+}
+
+function updateRemotePlayers(dt) {
+  const k = 1 - Math.exp(-dt / 0.06);   // smooths 20 updates/s into 60 frames/s
+  const now = performance.now();
+  for (const p of [...net.conns.values()]) {
+    if (now - p.lastSeen > 12000 && p.greeted) { dropPlayer(p.id); continue; }   // gone quiet
+    if (!p.rig || !p.cur) continue;
+    for (let i = 0; i < 33; i++) p.cur[i].lerp(p.target[i], k);
+    poseRig(p.rig, p.cur);
+    animateFace(p.rig.face, now - p.lastSeen > 1500 ? 0 : p.mouthTarget, dt);
+  }
+}
+
+function netTick(dt) {
+  if (!net.peer || !net.conns.size || !smoothed) return;
+  net.sendTimer += dt * 1000;
+  if (net.sendTimer < POSE_SEND_MS) return;
+  net.sendTimer = 0;
+  const arr = new Array(99);
+  for (let i = 0; i < 33; i++) {
+    const v = smoothed[i];
+    arr[i * 3] = Math.round(v.x * 1000);
+    arr[i * 3 + 1] = Math.round(v.y * 1000);
+    arr[i * 3 + 2] = Math.round(v.z * 1000);
+  }
+  netSend({ t: "p", p: arr, m: Math.round(voice.level * 100) / 100 });
+}
+
+function attachRemoteAudio(p, stream) {
+  if (!p.audio) {
+    p.audio = new Audio();
+    p.audio.autoplay = true;
+  }
+  p.audio.srcObject = stream;
+  p.audio.muted = p.localMute;
+  p.audio.play().catch(() => setNetStatus("Click anywhere on the page to hear your friends."));
+}
+
+function disposeRig(rig) {
+  scene.remove(rig.group);
+  rig.group.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      for (const m of [].concat(o.material)) {
+        if (m.map) m.map.dispose();   // only name tags carry maps here
+        m.dispose();
+      }
+    }
+  });
+}
+
+function dropPlayer(id) {
+  const p = net.conns.get(id);
+  if (!p) return;
+  net.conns.delete(id);
+  try { if (p.dc) p.dc.close(); } catch (e) { /* already closed */ }
+  try { if (p.call) p.call.close(); } catch (e) { /* already closed */ }
+  if (p.audio) { p.audio.pause(); p.audio.srcObject = null; }
+  if (p.rig) disposeRig(p.rig);
+  if (!net.leaving && p.greeted) showToast(`${p.name} left`);
+  if (!net.leaving && !net.isHost && net.peer && net.conns.size === 0) {
+    leaveRoom(true);
+    setNetStatus("The room closed — everyone left.");
+    return;
+  }
+  syncVoiceUI();
+}
+
+function leaveRoom(keepStatus = false) {
+  net.leaving = true;
+  for (const id of [...net.conns.keys()]) dropPlayer(id);
+  net.leaving = false;
+  if (net.peer) { try { net.peer.destroy(); } catch (e) { /* gone */ } }
+  net.peer = null;
+  net.code = "";
+  net.isHost = false;
+  net.joining = false;
+  if (!keepStatus) net.status = "";
+  syncVoiceUI();
+}
+window.addEventListener("beforeunload", () => { if (net.peer) { try { net.peer.destroy(); } catch (e) { /* closing */ } } });
+
+function syncVoiceUI() {
+  const talk = document.getElementById("vc-talk");
+  talk.textContent = `Mouth moves when I talk: ${voice.on ? "On" : "Off"} (T)`;
+  talk.classList.toggle("on", voice.on);
+  const inRoom = !!net.peer;
+  document.getElementById("vc-lobby").hidden = inRoom;
+  document.getElementById("vc-room").hidden = !inRoom;
+  document.getElementById("vc-code-show").textContent = net.code;
+  document.getElementById("vc-mute").textContent = voice.on ? "Mute my mic" : "Unmute my mic";
+  document.getElementById("vc-status").textContent = net.status;
+  const list = document.getElementById("vc-players");
+  list.textContent = "";
+  const here = [...net.conns.values()].filter((p) => p.greeted);
+  for (const p of here) {
+    const row = document.createElement("div");
+    row.className = "vc-player";
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = p.name;
+    const lv = document.createElement("span");
+    lv.className = "lv";
+    p.bar = document.createElement("i");
+    lv.appendChild(p.bar);
+    const mute = document.createElement("button");
+    mute.className = "sp-btn small";
+    mute.textContent = p.localMute ? "Unmute" : "Mute";
+    mute.title = `Mute ${p.name} for you only`;
+    mute.addEventListener("click", () => {
+      p.localMute = !p.localMute;
+      if (p.audio) p.audio.muted = p.localMute;
+      syncVoiceUI();
+    });
+    row.append(dot, nm, lv, mute);
+    list.appendChild(row);
+  }
+  if (inRoom && !here.length) {
+    const d = document.createElement("div");
+    d.className = "cp-hint";
+    d.style.textAlign = "left";
+    d.textContent = net.isHost ? "Waiting for a friend to join…" : "Connecting…";
+    list.appendChild(d);
+  }
+  const vb = document.getElementById("voice-btn");
+  vb.textContent = inRoom ? `Multiplayer · ${here.length + 1} here` : "Multiplayer (V)";
+  vb.classList.toggle("live", inRoom);
+}
+
+function updateVoiceMeters() {
+  document.getElementById("vc-meter-fill").style.width = `${Math.round(voice.level * 100)}%`;
+  for (const p of net.conns.values()) if (p.bar) p.bar.style.width = `${Math.round(p.mouthTarget * 100)}%`;
+}
+
+const vcName = document.getElementById("vc-name");
+vcName.value = myName;
+vcName.addEventListener("change", () => {
+  myName = cleanName(vcName.value);
+  vcName.value = myName;
+  try { localStorage.setItem(NAME_KEY, myName); } catch (e) { /* private mode */ }
+  netSend({ t: "name", name: myName });
+});
+const vcCode = document.getElementById("vc-code");
+document.getElementById("vc-talk").addEventListener("click", () => setTalk(!voice.on));
+document.getElementById("vc-mute").addEventListener("click", () => setTalk(!voice.on));
+document.getElementById("vc-create").addEventListener("click", () => createRoom());
+document.getElementById("vc-join").addEventListener("click", () => joinRoom(vcCode.value));
+vcCode.addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom(vcCode.value); });
+document.getElementById("vc-leave").addEventListener("click", () => leaveRoom());
+document.getElementById("vc-code-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(net.code); showToast("Room code copied"); } catch (e) { /* ignore */ }
+});
+const voicePanelEl = document.getElementById("voice-panel");
+syncVoiceUI();
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+const clock = new THREE.Clock();
+let scoreTimer = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 1 / 30);
+
+  const posedThisFrame = detectFrame(performance.now());
+
+  // Only on frames with a fresh pose: re-snapping the kinematic bodies to the
+  // same stale positions at render rate made them oscillate around their
+  // targets and rebuilt every capsule shape for identical inputs. Between
+  // camera frames the bodies extrapolate along their held velocity instead.
+  if (smoothed && posedThisFrame) {
+    updateAvatarFromLandmarks(smoothed, poseDt, true);
+  }
+
+  world.step(1 / 60, dt, 5);
+
+  for (const pin of pins) {
+    pin.mesh.position.copy(pin.body.position);
+    pin.mesh.quaternion.copy(pin.body.quaternion);
+  }
+  for (const prop of props) {
+    prop.mesh.position.copy(prop.body.position);
+    prop.mesh.quaternion.copy(prop.body.quaternion);
+  }
+
+  const activeMap = MAPS[currentMap];
+  if (activeMap && activeMap.update) activeMap.update(dt);
+
+  scoreTimer += dt;
+  if (scoreTimer > 0.25) { scoreTimer = 0; updateScore(); }
+
+  sampleVoice();
+  animateFace(localFace, voice.level, dt);
+  updateRemotePlayers(dt);
+  netTick(dt);
+  updateStreamCamera(dt);
+  fadeBlockers();
+  if (voicePanelEl.classList.contains("open")) updateVoiceMeters();
+
+  renderer.render(scene, camera);
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+async function boot() {
+  try {
+    loadingText.textContent = "Loading pose model...";
+    await initPose();
+    loadingText.textContent = "Ready.";
+    // The Start button only exists so a camera prompt doesn't spring on you.
+    // Once this site is allowed the camera there's no prompt left to warn
+    // about, so go straight in — and a stream link opens inside OBS, where
+    // nobody is around to click anything.
+    let cameraAllowed = false;
+    try { cameraAllowed = (await navigator.permissions.query({ name: "camera" })).state === "granted"; } catch (e) { /* unknown: ask */ }
+    if (!STREAM_URL && !cameraAllowed) {
+      startBtn.style.display = "inline-block";
+      await new Promise((resolve) => startBtn.addEventListener("click", resolve, { once: true }));
+    }
+
+    loadingText.textContent = "Requesting camera access...";
+    await initCamera();
+
+    loadingEl.style.display = "none";
+    if (STREAM_URL) setCleanView(true);
+    let talkWanted = params.get("talk") === "1";
+    try { talkWanted = talkWanted || (!STREAM_URL && localStorage.getItem(TALK_KEY) === "1"); } catch (e) { /* private mode */ }
+    if (talkWanted) setTalk(true, false);
+    animate();
+  } catch (e) {
+    console.error(e);
+    loadingText.textContent = "Something went wrong.";
+    errEl.textContent = (e && e.message) || String(e);
+    if (STREAM_URL && e && /NotAllowed|NotFound|NotReadable|Permission/i.test(e.name + e.message)) {
+      errEl.textContent += "\n\nIn OBS: close OBS and start it again with --enable-media-stream " +
+        "so browser sources are allowed to use your camera. (Or use Window Capture of a normal " +
+        "browser window instead.)";
+    }
+    startBtn.style.display = "inline-block";
+    startBtn.textContent = "Retry";
+    startBtn.onclick = () => location.reload();
+  }
+}
+
+// Test hook: drives the real pipeline with a synthetic person, no camera needed.
+window.__test = (() => {
+  const N = 33;
+  const BODY = {
+    [L.NOSE]: [0, -0.64, -0.09], [L.L_EYE]: [-0.03, -0.67, -0.08], [L.R_EYE]: [0.03, -0.67, -0.08],
+    [L.L_EAR]: [-0.07, -0.66, 0.02], [L.R_EAR]: [0.07, -0.66, 0.02],
+    [L.L_SHOULDER]: [-0.19, -0.45, 0], [L.R_SHOULDER]: [0.19, -0.45, 0],
+    [L.L_ELBOW]: [-0.24, -0.18, 0], [L.R_ELBOW]: [0.24, -0.18, 0],
+    [L.L_WRIST]: [-0.26, 0.08, 0], [L.R_WRIST]: [0.26, 0.08, 0],
+    [L.L_HIP]: [-0.11, 0, 0], [L.R_HIP]: [0.11, 0, 0],
+    [L.L_KNEE]: [-0.11, 0.45, 0], [L.R_KNEE]: [0.11, 0.45, 0],
+    [L.L_ANKLE]: [-0.11, 0.90, 0], [L.R_ANKLE]: [0.11, 0.90, 0],
+    [L.L_HEEL]: [-0.11, 0.93, -0.03], [L.R_HEEL]: [0.11, 0.93, -0.03],
+    [L.L_FOOT]: [-0.11, 0.95, 0.13], [L.R_FOOT]: [0.11, 0.95, 0.13],
+  };
+  const ARM = [L.L_SHOULDER, L.R_SHOULDER, L.L_ELBOW, L.R_ELBOW, L.L_WRIST, L.R_WRIST];
+
+  // armSwing rotates the arms down and forward about the shoulders, which is
+  // what a real swing looks like to the tracker.
+  function synth(armSwing) {
+    const world = [], vis = new Array(N).fill(0.95);
+    const c = Math.cos(armSwing || 0), s = Math.sin(armSwing || 0);
+    for (let i = 0; i < N; i++) {
+      let b = BODY[i] || [0, 0, 0];
+      if (armSwing && ARM.includes(i) && i !== L.L_SHOULDER && i !== L.R_SHOULDER) {
+        const dy = b[1] - (-0.45), dz = b[2];
+        b = [b[0], -0.45 + dy * c - dz * s, dy * s + dz * c];
+      }
+      world.push({ x: b[0], y: b[1], z: b[2], visibility: 0.95 });
+    }
+    return { world, vis };
+  }
+
+  // The camera picture to go with it: hip-centred like the world landmarks,
+  // shifted down by imgDrop — a test fakes a squat by dropping the hips in the
+  // picture while the feet stay on the floor.
+  let imgDrop = 0;
+  const project = (world) => world.map((w) => ({ x: 0.5 + w.x * 0.4, y: 0.42 + imgDrop + w.y * 0.4, visibility: w.visibility }));
+
+  // mutate(world, frame) lets a test inject glitches into the raw landmarks.
+  function step(frames, armSwing, mutate) {
+    const dt = 1 / 30;
+    for (let i = 0; i < (frames || 1); i++) {
+      const { world, vis } = synth(armSwing);
+      if (mutate) mutate(world, i, vis);
+      const local = landmarksToLocalSpace(world, vis, dt, project(world));
+      conditionLandmarks(local, vis, dt);
+      updateAvatarFromLandmarks(smoothed, dt, true);
+      world_step(dt);
+    }
+    return report();
+  }
+  function world_step(dt) { world.step(1 / 60, dt, 5); }
+
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  function report() {
+    return {
+      pinsDown: pins.filter(isPinDown).length,
+      pinCount: pins.length,
+      clubOn: clubEnabled,
+      clubHead: clubEnabled ? clubHeadMesh.position.toArray().map(r3) : null,
+      clubSpeed: r3(club.body.velocity.length()),
+      golf: golf.ball
+        ? { pos: [r3(golf.ball.body.position.x), r3(golf.ball.body.position.z)], strokes: golf.strokes, holed: golf.holed }
+        : null,
+      handSpeed: r3(hands[1].body.velocity.length()),
+      handPos: hands[1].mesh.position.toArray().map(r3),
+      nearestPin: pins.length
+        ? r3(Math.min(...pins.map((p) => hands[1].mesh.position.distanceTo(p.mesh.position))))
+        : null,
+    };
+  }
+  return {
+    step, report, loadMap, synth, render() { renderer.render(scene, camera); },
+    setImgDrop(v) { imgDrop = v; },
+    reset() {
+      imgDrop = 0;
+      smoothed = null; accepted = null; groundOffset = null; hipHeight = null;
+      for (const f of euroFilters) if (f) f.reset();
+      twistHist.sh.length = 0; twistHist.hip.length = 0;
+      resetFeet();
+      resetLegCopy();
+      legShow[0] = legShow[1] = 1;
+      return report();
+    },
+  };
+})();
+
+// Runtime self-test: drives every per-frame system with the synthetic person,
+// no camera needed. Open index.html?selftest and check the console. A crash in
+// the pose pipeline otherwise only surfaces after camera start — a plain
+// headless load check cannot reach it, which once let one ship.
+// v2.4 checks, run by ?selftest after the original ones. Everything touched is
+// put back: this can run in your own browser, on your own settings.
+async function selftestV24() {
+  const out = {};
+  const T = window.__test;
+  const yawDeg = () => {
+    const l = smoothed[L.L_SHOULDER], r = smoothed[L.R_SHOULDER];
+    return Math.atan2(Math.abs(r.z - l.z), Math.abs(r.x - l.x)) * 180 / Math.PI;
+  };
+
+  // 1. "Facing sideways for half a second": three frames of bad shoulder depth
+  //    read as a 32-degree turn (47 after the old 1.7x boost on the torso).
+  //    It must barely move the torso, while a real sustained turn still shows.
+  T.reset(); T.step(40, 0);
+  let flick = 0;
+  const glitch = (w) => { w[L.L_SHOULDER].z += 0.12; w[L.R_SHOULDER].z -= 0.12; };
+  for (let i = 0; i < 24; i++) { T.step(1, 0, i < 3 ? glitch : null); flick = Math.max(flick, yawDeg()); }
+  const turnTo = (deg) => (w) => {
+    const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    for (const p of w) { const x = p.x, z = p.z; p.x = x * c - z * s; p.z = x * s + z * c; }
+  };
+  for (let i = 0; i < 30; i++) T.step(1, 0, turnTo(Math.min(50, i * 5)));
+  const turned = yawDeg();
+  if (flick > 10) throw new Error(`a 3-frame depth glitch swung the torso ${flick.toFixed(1)} deg`);
+  if (turned < 40) throw new Error(`a real 50 deg turn only reached ${turned.toFixed(1)} deg`);
+  out.glitchYawDeg = +flick.toFixed(1);
+  out.realTurnDeg = +turned.toFixed(1);
+
+  // 2. Planted feet: ±1.5 cm of jitter on a standing foot gets locked out, and
+  //    a kick breaks the lock at once.
+  T.reset(); T.step(40, 0);
+  const base = smoothed.map((v) => v.clone());
+  const FOOT = [L.L_ANKLE, L.L_HEEL, L.L_FOOT];
+  const xs = [];
+  resetFeet();
+  for (let i = 0; i < 60; i++) {
+    for (let j = 0; j < 33; j++) smoothed[j].copy(base[j]);
+    const n = (Math.random() - 0.5) * 0.03;
+    for (const k of FOOT) smoothed[k].x += n;
+    plantFeet(1 / 30);
+    xs.push(smoothed[L.L_ANKLE].x);
+  }
+  const tail = xs.slice(15);
+  const spread = Math.max(...tail) - Math.min(...tail);
+  if (!feet[0].planted || spread > 0.004) throw new Error(`standing foot not locked: spread ${(spread * 100).toFixed(2)} cm`);
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 33; j++) smoothed[j].copy(base[j]);
+    for (const k of FOOT) smoothed[k].y += 0.3;
+    plantFeet(1 / 30);
+  }
+  if (feet[0].planted) throw new Error("a planted foot didn't let go for a kick");
+  resetFeet();
+  out.footJitterCm = { injected: 3, shown: +(spread * 100).toFixed(2) };
+
+  // 3. Legs the camera can't see settle under the hips, feet on the floor —
+  //    even when the model invented a kick for them.
+  T.reset(); T.step(40, 0);
+  const vis = new Array(33).fill(0.95);
+  for (const g of LEG_SIDES) for (const i of [g.knee, g.ankle, g.heel, g.foot]) vis[i] = 0.1;
+  for (const g of LEG_SIDES) { smoothed[g.ankle].x += 0.5; smoothed[g.knee].z += 0.4; }
+  for (let i = 0; i < 45; i++) restUnseenLegs(vis, 1 / 30);
+  for (const g of LEG_SIDES) {
+    const a = smoothed[g.ankle], h = smoothed[g.hip];
+    if (Math.hypot(a.x - h.x, a.z - h.z) > 0.05 || a.y > FLOOR_MIN + ANKLE_H + 0.05) {
+      throw new Error(`unseen leg not resting: ankle (${a.x.toFixed(2)}, ${a.y.toFixed(2)}, ${a.z.toFixed(2)}) under hip x ${h.x.toFixed(2)}`);
+    }
+  }
+  legShow[0] = legShow[1] = 1;
+
+  // 4. "Raise one leg and the other comes up too". Two ways in: the model
+  //    copies the raised right leg onto the left a few frames later, or the
+  //    left drops out of sight. Each runs with the fix off, then on — off
+  //    shows the bug, on must keep you standing. Then a squat, which reads the
+  //    same in hip-centred landmarks, must be left alone.
+  const LEFT = [L.L_KNEE, L.L_ANKLE, L.L_HEEL, L.L_FOOT];
+  const raise = (side, w) => {
+    for (const i of side === "R" ? [L.R_ANKLE, L.R_HEEL, L.R_FOOT] : [L.L_ANKLE, L.L_HEEL, L.L_FOOT]) w[i].y -= 0.45;
+    w[side === "R" ? L.R_KNEE : L.L_KNEE].y -= 0.25;
+  };
+  const hipNow = () => (smoothed[L.L_HIP].y + smoothed[L.R_HIP].y) / 2;
+  const legScene = (fixOn, mutateAt, frames = 40) => {
+    legCopyOn = fixOn;
+    T.reset(); T.step(60, 0);   // stand still long enough to learn your height
+    const fixes0 = legCopyFixes;
+    let lowHip = Infinity, highAnkle = 0;
+    for (let i = 0; i < frames; i++) {
+      T.step(1, 0, mutateAt(i));
+      lowHip = Math.min(lowHip, hipNow());
+      highAnkle = Math.max(highAnkle, smoothed[L.L_ANKLE].y);
+    }
+    legCopyOn = true;
+    const r2 = (v) => +v.toFixed(2);
+    return { hip: r2(hipNow()), lowHip: r2(lowHip), left: r2(smoothed[L.L_ANKLE].y), highLeft: r2(highAnkle),
+             right: r2(smoothed[L.R_ANKLE].y), fixes: legCopyFixes - fixes0 };
+  };
+  const copied = (i) => (w) => { raise("R", w); if (i >= 6) raise("L", w); };
+  const hidden = () => (w, _, vis) => { raise("R", w); for (const j of LEFT) vis[j] = 0.1; };
+  out.legCopy = {};
+  for (const [name, scene] of [["copied", copied], ["hidden", hidden]]) {
+    const bug = legScene(false, scene);
+    const fixed = legScene(true, scene);
+    if (!fixed.fixes) throw new Error(`${name} leg: never caught`);
+    if (fixed.lowHip < 0.8) throw new Error(`${name} leg: body still sank to ${fixed.lowHip} m with one leg raised`);
+    if (fixed.highLeft > 0.2) throw new Error(`${name} leg: the standing leg rose to ${fixed.highLeft} m`);
+    if (fixed.right < 0.3) throw new Error(`${name} leg: the raised leg came down (${fixed.right} m)`);
+    out.legCopy[name] = { bugHip: bug.lowHip, bugOtherAnkle: bug.highLeft, fixedHip: fixed.lowHip, fixedOtherAnkle: fixed.highLeft };
+  }
+  // Squat: knees bend, feet stay on the floor, so in the picture it's the hips
+  // that drop. The left leg leads by two frames, like a real, uneven squat.
+  const squat = (i) => (w) => {
+    const dl = Math.min(0.35, Math.max(0, i) * 0.02), dr = Math.min(0.35, Math.max(0, i - 2) * 0.02);
+    for (const [d, ids] of [[dl, [L.L_KNEE, L.L_ANKLE, L.L_HEEL, L.L_FOOT]], [dr, [L.R_KNEE, L.R_ANKLE, L.R_HEEL, L.R_FOOT]]]) {
+      for (const j of ids.slice(1)) w[j].y -= d;
+      w[ids[0]].y -= d * 0.5;
+      w[ids[0]].z -= d;
+    }
+    T.setImgDrop(dl * 0.4);
+  };
+  const sq = legScene(true, squat, 45);
+  if (sq.fixes) throw new Error(`squat mistaken for a raised leg on ${sq.fixes} frames`);
+  if (sq.hip > 0.75) throw new Error(`squat didn't lower the body (hips at ${sq.hip} m)`);
+  if (sq.left > 0.2 || sq.right > 0.2) throw new Error(`squat lifted the feet (${sq.left} / ${sq.right} m)`);
+  out.legCopy.squat = { hip: sq.hip, feet: [sq.left, sq.right] };
+  T.reset(); T.step(40, 0);
+
+  // 5. Insert: every palette item, a sign and a picture; something aimed right
+  //    at you lands clear; Undo takes it all back out.
+  const count = () => props.length + pins.length;
+  const before = count();
+  const savedSize = insertSize;
+  for (const it of ITEMS) if (!spawnItem(it.id).length) throw new Error(`insert ${it.id} made nothing`);
+  if (!spawnItem("text", null, "SELFTEST").length) throw new Error("a sign made nothing");
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 40;
+  c.getContext("2d").fillRect(0, 0, 64, 40);
+  const pic = addPicture(c.toDataURL("image/png"), true);   // temp: never saved
+  await pic.img.decode();
+  if (!spawnItem("picture", null, pic.id).length) throw new Error("a picture made nothing");
+  spawnItem("ball", { x: playerXZ()[0], z: playerXZ()[1] });
+  const aimed = props[props.length - 1].body.position;
+  const [px, pz] = playerXZ();
+  if (Math.hypot(aimed.x - px, aimed.z - pz) < 0.5) throw new Error("an insert landed inside the player");
+  T.step(30, 0);   // everything falls and settles, balloons lift
+  out.inserted = count() - before;
+  for (let i = 0; i < ITEMS.length + 3; i++) undoInsert();
+  if (count() !== before) throw new Error(`undo left ${count() - before} things behind`);
+  if (floaters.length) throw new Error("undo left a balloon floating");
+  removePicture(pic.id);
+  insertSize = savedSize;
+  syncInsertUI();
+
+  // 6. Stream backgrounds, cameras, and the clean view.
+  const savedBg = streamBg, savedCam = streamCam;
+  for (const bg of ["green", "transparent", "scene"]) { setStreamBg(bg, false); renderer.render(scene, camera); }
+  for (const cam of ["close", "follow", "full"]) { setStreamCam(cam, false); for (let i = 0; i < 4; i++) updateStreamCamera(0.1); }
+  setStreamCam("follow", false);
+  toggleFacecam(false);
+  if (streamCam !== "face" || !document.getElementById("face-btn").classList.contains("on")) throw new Error("F didn't turn the facecam on");
+  for (let i = 0; i < 40; i++) updateStreamCamera(0.1);
+  camera.updateMatrixWorld();
+  const headAt = headMesh.getWorldPosition(new THREE.Vector3());
+  const faceDist = camera.position.distanceTo(headAt);
+  const onScreen = headAt.clone().project(camera);
+  if (faceDist > 1.2 || Math.abs(onScreen.x) > 0.15 || Math.abs(onScreen.y) > 0.3) {
+    throw new Error(`facecam missed the face: ${faceDist.toFixed(2)} m away, at ${onScreen.x.toFixed(2)}, ${onScreen.y.toFixed(2)} on screen`);
+  }
+  out.facecam = { distM: +faceDist.toFixed(2), headOnScreen: [+onScreen.x.toFixed(2), +onScreen.y.toFixed(2)] };
+  toggleFacecam(false);
+  if (streamCam !== "follow") throw new Error(`turning the facecam off went to ${streamCam}, not back to follow`);
+  setStreamBg(savedBg, false);
+  setStreamCam(savedCam, false);
+  setCleanView(true);
+  if (!document.body.classList.contains("clean")) throw new Error("clean view didn't hide the buttons");
+  setCleanView(false);
+
+  // 7. Face: a loud voice opens the mouth, silence closes it.
+  for (let i = 0; i < 10; i++) animateFace(localFace, 1, 0.03);
+  const open = localFace.mouth.scale.y;
+  for (let i = 0; i < 30; i++) animateFace(localFace, 0, 0.03);
+  const shut = localFace.mouth.scale.y;
+  if (!(open > 0.8 && shut < 0.3)) throw new Error(`mouth open ${open.toFixed(2)} shut ${shut.toFixed(2)}`);
+
+  // 8. Another player's avatar: arrives, moves, talks, wears a hat, leaves.
+  const fake = playerFor("selftest-peer");
+  onNetData(fake, { t: "hi", v: PROTO, name: "Selftest", look: { ...lookForNet(), hat: "party" } });
+  const arr = [];
+  for (const v of smoothed) arr.push(Math.round(v.x * 1000), Math.round(v.y * 1000), Math.round(v.z * 1000));
+  for (let i = 0; i < 10; i++) { onNetData(fake, { t: "p", p: arr, m: 0.7 }); updateRemotePlayers(0.05); }
+  if (!fake.rig || !fake.rig.group.parent || !fake.rig.hat) throw new Error("the other player's avatar isn't in the scene");
+  if (fake.rig.face.mouth.scale.y < 0.5) throw new Error("the other player's mouth didn't move");
+  // Face paint: a stroke lands on your face's texture, and a friend's paint
+  // arrives on theirs. Your own drawing is put back afterwards.
+  const mine = myPaint.ctx.getImageData(0, 0, PAINT_PX, PAINT_PX);
+  myPaint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
+  const [ex, ey] = paintPx(0.045, -0.015, 0.117);
+  if (Math.abs(ex - 128) < 20 || ex < 0 || ex > PAINT_PX || ey < 0 || ey > PAINT_PX) throw new Error(`eye lands off the paint canvas at ${ex}, ${ey}`);
+  paintStroke(60, 60, 200, 200);
+  if (paintIsEmpty(myPaint) || myPaint.mesh.parent !== localFace.group) throw new Error("face paint didn't reach the face");
+  const sent = paintToData(myPaint);
+  onNetData(fake, { t: "paint", d: sent });
+  await fake.paintLoad;
+  if (paintIsEmpty(fake.rig.face.paint)) throw new Error("a friend's face paint didn't show");
+  onNetData(fake, { t: "paint", d: "javascript:alert(1)" });
+  if (!paintIsEmpty(fake.rig.face.paint)) throw new Error("bad paint data wasn't refused");
+  out.facePaint = { sentKB: +(sent.length / 1024).toFixed(1), eyeAt: [Math.round(ex), Math.round(ey)] };
+  myPaint.ctx.putImageData(mine, 0, 0);
+  myPaint.tex.needsUpdate = true;
+
+  // Expressions: draw on "Sad", hide its built-in features, switch away and
+  // back. Everything of yours — slots, active face, the save — is put back.
+  const savedSlots = JSON.parse(JSON.stringify(faceSlots)), savedActive = faceActive;
+  let savedStore = null;
+  try { savedStore = localStorage.getItem(FACES_KEY); } catch (e) { /* private mode */ }
+  faceSlots[1] = { data: "", plain: false };
+  faceSlots[2] = { data: "", plain: false };
+  await setExpression(2, false);
+  if (!paintIsEmpty(myPaint)) throw new Error("a fresh face wasn't blank");
+  myPaint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
+  paintStroke(40, 200, 216, 200);
+  faceSlots[2].data = paintToData(myPaint);
+  faceSlots[2].plain = true;
+  await setExpression(2, false);
+  if (localFace.eyes[0].visible || localFace.mouth.visible) throw new Error("hiding the normal eyes & mouth didn't");
+  const sadPixels = myPaint.ctx.getImageData(128, 200, 1, 1).data[3];
+  await setExpression(1, false);
+  if (!localFace.eyes[0].visible) throw new Error("switching back didn't bring the normal eyes back");
+  const normalAt = myPaint.ctx.getImageData(128, 200, 1, 1).data[3];
+  await setExpression(2, false);
+  const sadAgain = myPaint.ctx.getImageData(128, 200, 1, 1).data[3];
+  if (!sadPixels || sadAgain !== sadPixels || normalAt === sadPixels) throw new Error(`expressions mixed up their drawings (${sadPixels}/${normalAt}/${sadAgain})`);
+  onNetData(fake, { t: "paint", d: faceSlots[2].data, plain: true });
+  await fake.paintLoad;
+  if (fake.rig.face.eyes[0].visible) throw new Error("a friend's plain face still shows the normal eyes");
+  out.expressions = { slots: EXPRESSIONS.length, switched: true };
+  savedSlots.forEach((f, i) => Object.assign(faceSlots[i], f));
+  faceActive = savedActive;
+  await setExpression(savedActive, false);
+  try { if (savedStore === null) localStorage.removeItem(FACES_KEY); else localStorage.setItem(FACES_KEY, savedStore); } catch (e) { /* private mode */ }
+  renderer.render(scene, camera);
+  net.leaving = true;
+  dropPlayer("selftest-peer");
+  net.leaving = false;
+  if (net.conns.size) throw new Error("the other player wasn't removed");
+  syncVoiceUI();
+  return out;
+}
+
+if (location.search.includes("selftest")) {
+  setTimeout(async () => {
+    try {
+      const savedJumps = jumpsEnabled;
+      jumpsEnabled = true;
+      const { world: w } = window.__test.synth(0);
+      const norm = w.map((p) => ({
+        x: 0.5 - p.x * 0.2, y: 0.55 + p.y * 0.35, z: p.z, visibility: 0.95,
+      }));
+      for (let i = 0; i < 60; i++) {
+        updateJump(norm, w, 16 / 9);
+        updateWalk(norm, w, 16 / 9);
+      }
+      window.__test.reset();
+      window.__test.step(90, 0);          // stand
+      window.__test.step(30, 1.0);        // swing at the pins
+      loadMap(1, false);                  // golf: the club path
+      window.__test.step(20, 0.5);
+      loadMap(0, false);
+      const r = window.__test.step(10, 0);
+      jumpsEnabled = savedJumps;
+      const v24 = await selftestV24();
+      console.log("SELFTEST OK " + JSON.stringify({ ...r, ...v24 }));
+    } catch (e) {
+      console.log("SELFTEST FAIL " + ((e && (e.stack || e.message)) || e));
+    }
+  }, 0);
+}
+
+// Two-browser test for playing together: ?mptest=host&code=XXXXX in one
+// headless browser, ?mptest=join&code=XXXXX in another, fake media devices on
+// both. A synthetic body stands in for the camera on each side.
+if (params.has("mptest")) {
+  const role = params.get("mptest") === "host" ? "HOST" : "JOIN";
+  const code = (params.get("code") || "").toUpperCase();
+  const t0 = performance.now();
+  const state = () => {
+    const peers = [...net.conns.values()].filter((p) => p.greeted);
+    return {
+      peers: peers.length,
+      posed: peers.filter((p) => p.cur && p.rig && p.rig.group.parent).length,
+      audio: peers.filter((p) => p.audio && p.audio.srcObject &&
+        p.audio.srcObject.getAudioTracks().some((t) => t.readyState === "live")).length,
+      names: peers.map((p) => p.name).join("|"),
+      mouthSeen: +Math.max(0, ...peers.map((p) => p.maxMouth)).toFixed(2),
+      myMic: micLive(),
+      status: net.status,
+    };
+  };
+  setTimeout(() => {
+    window.__test.reset();
+    let t = 0;
+    setInterval(() => {
+      t += 0.05;
+      window.__test.step(1, Math.sin(t * 2) * 0.6);
+      sampleVoice();
+      netTick(0.05);
+      updateRemotePlayers(0.05);
+    }, 50);
+    if (role === "HOST") createRoom(code); else joinRoom(code);
+    let done = false;
+    const timer = setInterval(() => {
+      const s = state();
+      if (!done && s.peers > 0 && s.posed === s.peers && s.audio === s.peers) {
+        done = true;
+        console.log(`MPTEST ${role} OK ${JSON.stringify(s)}`);
+        setTimeout(() => console.log(`MPTEST ${role} AFTER ${JSON.stringify(state())}`), 8000);
+        clearInterval(timer);
+      } else if (!done && (performance.now() - t0) / 1000 > 45) {
+        done = true;
+        console.log(`MPTEST ${role} FAIL ${JSON.stringify(s)}`);
+        clearInterval(timer);
+      }
+    }, 500);
+  }, 500);
+}
+
+// ?demo: a synthetic body stands in for the camera, so stream backgrounds,
+// cameras and inserted things can be checked without anyone at a webcam.
+// &insert=1 drops in one of everything; &mouth=0.8 holds the mouth open;
+// &ghost=1 adds a pretend second player.
+if (params.has("demo")) {
+  setTimeout(() => {
+    loadingEl.style.display = "none";
+    if (STREAM_URL) setCleanView(true);
+    if (params.has("mouth")) voice.demo = clampTo(+params.get("mouth") || 0, 0, 1);
+    window.__test.reset();
+    let t = 0;
+    let ghost = null;
+    if (params.has("ghost")) {
+      ghost = playerFor("demo-ghost");
+      onNetData(ghost, { t: "hi", v: PROTO, name: "Friend", look: { hat: "cowboy", hatColor: "#ffc93c", skin: "#e8b894", body: "#ff5a5a" } });
+    }
+    setInterval(() => {
+      t += 1 / 30;
+      window.__test.step(1, Math.sin(t * 1.5) * 0.5);
+      if (ghost) {
+        const arr = [];
+        for (const v of smoothed) arr.push(Math.round(v.x * 1000), Math.round(v.y * 1000), Math.round(v.z * 1000));
+        onNetData(ghost, { t: "p", p: arr, m: 0.5 + 0.5 * Math.sin(t * 9) });
+      }
+    }, 33);
+    if (params.has("insert")) {
+      for (const it of ITEMS) spawnItem(it.id);
+      spawnItem("text", null, params.get("sign") || "HELLO");
+    }
+    if (params.has("paint")) {   // a sample doodle: whiskers and a star
+      paintState.color = "#111111"; paintState.size = 4;
+      for (const dy of [-8, 0, 8]) { paintStroke(70, 150 + dy, 30, 145 + dy * 1.6); paintStroke(186, 150 + dy, 226, 145 + dy * 1.6); }
+      paintState.color = "#ff3b7a"; paintState.size = 7;
+      const [sx, sy] = paintPx(0.06, 0.06, 0.1);
+      for (let i = 0; i < 5; i++) { const a = i * 4 * Math.PI / 5 - Math.PI / 2, b = (i + 1) * 4 * Math.PI / 5 - Math.PI / 2; paintStroke(sx + 16 * Math.cos(a), sy + 16 * Math.sin(a), sx + 16 * Math.cos(b), sy + 16 * Math.sin(b)); }
+      paintState.size = 7; paintState.color = PAINT_COLORS[0];
+    }
+    if (SIDE_PANELS.includes(params.get("panel") + "-panel")) toggleSidePanel(params.get("panel") + "-panel");
+    animate();
+  }, 300);
+} else {
+  boot();
+}
+</script>
+
+</body>
+</html>
