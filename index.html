@@ -873,8 +873,9 @@ function disposeEntry(e) {
   });
 }
 
-var couchReady = false, editReady = false;   // the couch code further down sets this
+var couchReady = false, editReady = false, blasterReady = false;   // the couch code further down sets this
 function clearObjects() {
+  if (blasterReady) blaster.shots.length = 0;
   if (editReady && edit.sel) editSelect(null);
   if (couchReady) couch.entry = null;
   for (const p of pins) disposeEntry(p);
@@ -1182,7 +1183,7 @@ function snapshotLayout() {
   for (const e of [...pins, ...props]) if (e.base != null && !e.couch) base[e.base] = poseOf(e);
   const items = [];
   for (const g of insertStack) {
-    if (!g.item || !g.length) continue;
+    if (!g.item || !g.length) continue;   // (blaster shots aren't in here)
     items.push({ kind: g.item.kind, extra: g.item.extra, size: g.item.size, parts: g.map(poseOf) });
   }
   return { base, items };
@@ -1567,6 +1568,8 @@ window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
   if (editMode && editKey(e)) return;
   if (e.key === "b" || e.key === "B") { setEditMode(!editMode); return; }
+  if (e.key === "u" || e.key === "U") { toggleBlaster(); return; }
+  if (e.key === " " && blaster.held) { e.preventDefault(); fireBlaster(); return; }
   if (e.key === "k" || e.key === "K") setPanelOpen(!panelEl.classList.contains("open"));
   else if (e.key === "m" || e.key === "M") loadMap(currentMap + (e.shiftKey ? -1 : 1));
   else if (e.key === "w" || e.key === "W") toggleWalk();
@@ -4038,6 +4041,117 @@ gameCanvas.addEventListener("wheel", (e) => {
   const b = edit.sel.body.position;
   moveEntry(edit.sel, b.x, clampTo(b.y - Math.sign(e.deltaY) * 0.1, 0.05, 4), b.z);
 }, { passive: false });
+// ---------------------------------------------------------------------------
+// Weapons rack + foam blaster: U takes a blaster off the rack into your right
+// hand (U again puts it back). It points the way your forearm points; Space
+// fires foam balls that knock things over.
+// ---------------------------------------------------------------------------
+const RACK_AT = new THREE.Vector3(-2.1, 0, -1.1);
+const BLASTER_COLORS = [0xff7a1a, 0x2ec4ff, 0x8cff3a];
+function makeBlasterMesh(color) {
+  const g = new THREE.Group();
+  const body = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x23262e, roughness: 0.6 });
+  const tip = new THREE.MeshStandardMaterial({ color: 0xffd23a, roughness: 0.4 });
+  const add = (geo, m, x, y, z, rx = 0) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); k.rotation.x = rx; k.castShadow = true; g.add(k); return k; };
+  add(new THREE.BoxGeometry(0.07, 0.09, 0.26), body, 0, 0.03, 0.04);                       // body
+  add(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 12), dark, 0, 0.045, 0.24, Math.PI / 2);   // barrel
+  add(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 12), tip, 0, 0.045, 0.33, Math.PI / 2);      // orange tip
+  add(new THREE.BoxGeometry(0.05, 0.12, 0.05), dark, 0, -0.05, -0.03, -0.35);               // grip
+  add(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 14), body, 0, 0.1, 0.06, Math.PI / 2);    // drum
+  add(new THREE.BoxGeometry(0.012, 0.035, 0.05), dark, 0, -0.02, 0.05);                     // trigger
+  return g;
+}
+// The rack: a frame with pegs, three blasters hanging on it. Fixed in place.
+const rack = new THREE.Group();
+{
+  const wood = new THREE.MeshStandardMaterial({ color: 0x5b4636, roughness: 0.8 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x9aa3b2, metalness: 0.7, roughness: 0.35 });
+  const part = (w, h, d, x, y, z, m) => { const k = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); k.position.set(x, y, z); k.castShadow = k.receiveShadow = true; rack.add(k); };
+  part(0.9, 1.25, 0.06, 0, 0.7, 0, wood);                  // back board
+  part(1.0, 0.06, 0.3, 0, 0.03, 0.05, wood);               // foot
+  for (const x of [-0.42, 0.42]) part(0.06, 1.35, 0.1, x, 0.68, 0.02, wood);   // posts
+  part(0.98, 0.08, 0.12, 0, 1.38, 0.02, wood);             // top bar
+  for (let i = 0; i < 3; i++) for (const dx of [-0.07, 0.07]) part(0.02, 0.02, 0.1, -0.27 + i * 0.27 + dx, 0.95, 0.07, metal);   // pegs
+  const sign = document.createElement("canvas"); sign.width = 256; sign.height = 64;
+  const sg = sign.getContext("2d"); sg.fillStyle = "#ffd23a"; sg.fillRect(0, 0, 256, 64);
+  sg.fillStyle = "#23262e"; sg.font = "bold 34px system-ui, sans-serif"; sg.textAlign = "center"; sg.fillText("PRESS U", 128, 44);
+  const st = new THREE.CanvasTexture(sign); st.colorSpace = THREE.SRGBColorSpace;
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.125), new THREE.MeshStandardMaterial({ map: st, roughness: 0.6 }));
+  label.position.set(0, 1.2, 0.035);
+  rack.add(label);
+}
+const rackGuns = BLASTER_COLORS.map((c, i) => {
+  const m = makeBlasterMesh(c);
+  m.position.set(-0.27 + i * 0.27, 0.84, 0.1);
+  m.rotation.set(Math.PI / 2, 0, 0);   // hanging, muzzle down
+  rack.add(m);
+  return m;
+});
+rack.position.copy(RACK_AT);
+scene.add(rack);
+const rackBody = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: propMat, position: new CANNON.Vec3(RACK_AT.x, 0.7, RACK_AT.z) });
+rackBody.addShape(new CANNON.Box(new CANNON.Vec3(0.5, 0.7, 0.08)));
+world.addBody(rackBody);
+
+const blaster = { held: false, mesh: null, slot: 0, shots: [], cool: 0 };
+blasterReady = true;
+const SHOT_MAX = 40, SHOT_SPEED = 13, SHOT_LIFE = 8;
+const _bWr = new THREE.Vector3(), _bDir = new THREE.Vector3(), _bTgt = new THREE.Vector3();
+function toggleBlaster() {
+  if (blaster.held) {
+    scene.remove(blaster.mesh);
+    rackGuns[blaster.slot].visible = true;
+    blaster.held = false;
+    showToast("Blaster back on the rack");
+    return;
+  }
+  blaster.slot = (blaster.slot + 1) % rackGuns.length;
+  rackGuns[blaster.slot].visible = false;
+  if (!blaster.mesh || blaster.mesh.userData.slot !== blaster.slot) {
+    blaster.mesh = makeBlasterMesh(BLASTER_COLORS[blaster.slot]);
+    blaster.mesh.userData.slot = blaster.slot;
+  }
+  scene.add(blaster.mesh);
+  blaster.held = true;
+  showToast("Got a blaster — point with your right arm, Space to shoot, U to put it back");
+}
+// Each frame: in your right hand, barrel along your forearm.
+function updateBlaster(dt) {
+  blaster.cool = Math.max(0, blaster.cool - dt);
+  const now = performance.now() / 1000;
+  while (blaster.shots.length && (blaster.shots.length > SHOT_MAX || now - blaster.shots[0].born > SHOT_LIFE)) {
+    const old = blaster.shots.shift();
+    removeEntries([old]);
+  }
+  if (!blaster.held) return;
+  const hand = hands[1].mesh.position;
+  _bWr.copy(hand);
+  if (smoothed) _bDir.subVectors(smoothed[L.R_WRIST], smoothed[L.R_ELBOW]);
+  if (!smoothed || _bDir.lengthSq() < 1e-6) _bDir.set(0, 0, 1);
+  _bDir.normalize();
+  blaster.mesh.position.copy(_bWr).addScaledVector(_bDir, 0.05);
+  _bTgt.copy(blaster.mesh.position).add(_bDir);
+  blaster.mesh.lookAt(_bTgt);   // +Z (the barrel) toward where you point
+}
+function fireBlaster() {
+  if (!blaster.held || blaster.cool > 0 || editMode) return null;
+  blaster.cool = 0.15;
+  blaster.mesh.updateMatrixWorld();
+  const muzzle = new THREE.Vector3(0, 0.045, 0.36).applyMatrix4(blaster.mesh.matrixWorld);
+  const dir = new THREE.Vector3(0, 0, 1).transformDirection(blaster.mesh.matrixWorld);
+  const r = 0.045;
+  const body = new CANNON.Body({ mass: 0.08, material: bouncyMat, shape: new CANNON.Sphere(r), position: new CANNON.Vec3(muzzle.x, muzzle.y, muzzle.z) });
+  body.velocity.set(dir.x * SHOT_SPEED, dir.y * SHOT_SPEED, dir.z * SHOT_SPEED);
+  body.linearDamping = 0.05;
+  const e = addProp(body, new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xffd23a, roughness: 0.5 })));
+  e.shot = true;
+  e.born = performance.now() / 1000;
+  blaster.shots.push(e);
+  return e;
+}
+
 // Returns true if the key was an edit-mode key.
 function editKey(e) {
   const sel = edit.sel;
@@ -5221,6 +5335,7 @@ function animate() {
   animateFace(localFace, voice.level, dt, freshExpr());
   updateRemotePlayers(dt);
   netTick(dt);
+  updateBlaster(dt);
   updateStreamCamera(dt);
   fadeBlockers();
   if (voicePanelEl.classList.contains("open")) updateVoiceMeters();
@@ -5805,6 +5920,24 @@ async function selftestV24() {
     out.bgPicture = true;
   }
 
+  // Weapons rack: U puts a blaster in your right hand, aimed along your
+  // forearm; Space fires a foam ball that way; U puts it back.
+  T.reset(); T.step(20, -1.3);   // arms forward
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "u" }));
+  updateBlaster(1 / 60);
+  if (!blaster.held || !blaster.mesh.parent || rackGuns[blaster.slot].visible) throw new Error("U didn't take a blaster off the rack");
+  if (blaster.mesh.position.distanceTo(hands[1].mesh.position) > 0.1) throw new Error("the blaster isn't in your right hand");
+  const shots0 = blaster.shots.length;
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
+  const shot = blaster.shots[blaster.shots.length - 1];
+  if (blaster.shots.length !== shots0 + 1) throw new Error("Space didn't fire");
+  _bDir.subVectors(smoothed[L.R_WRIST], smoothed[L.R_ELBOW]).normalize();
+  const sv = new THREE.Vector3(shot.body.velocity.x, shot.body.velocity.y, shot.body.velocity.z).normalize();
+  if (sv.dot(_bDir) < 0.95) throw new Error("the shot didn't go where your arm points");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "u" }));
+  if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("U didn't put the blaster back");
+  out.blaster = true;
+
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
   const savedLook = { ...look };
@@ -6151,6 +6284,7 @@ if (params.has("demo")) {
       g2.fillStyle = "#fff"; g2.font = "bold 120px sans-serif"; g2.fillText("MY STREAM", 480, 200);
       useBgImage(c.toDataURL("image/png"), false).then(() => setStreamBg("image", false));
     }
+    if (params.has("blaster")) { toggleBlaster(); setInterval(fireBlaster, 400); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
