@@ -521,8 +521,24 @@
       "(in Edge: the lock icon by the address → Tracking prevention → Off for this site).";
     retry("Try again");
   };
+  // Any crash while the loading screen is still up gets shown on it, so a
+  // stuck start says why instead of sitting there.
+  function shown() { return el("loading").style.display !== "none"; }
+  function report(msg, where) {
+    if (!shown() || !msg) return;
+    window.__bpFailed = true;
+    el("loading-text").textContent = "Something went wrong while starting.";
+    el("loading").dataset.stage = "error";
+    el("err").textContent = msg + (where ? "\n(" + where + ")" : "");
+    retry("Reload");
+  }
   window.addEventListener("error", function (e) {
-    if (!window.__bpStarted && e && e.message) el("err").textContent = e.message;
+    if (!e || !e.message) return;
+    report(e.message, e.filename ? e.filename.split("/").pop() + ":" + e.lineno : "");
+  });
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e && e.reason;
+    report(r && (r.message || String(r)), "");
   });
   var tick = setInterval(function () {
     if (window.__bpStarted || window.__bpFailed) { clearInterval(tick); return; }
