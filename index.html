@@ -2284,7 +2284,7 @@ function filterFor(i) {
   if (!euroFilters[i]) {
     // Lower rest cutoffs take out more standing-still jitter; higher betas
     // keep real moves quick.
-    euroFilters[i] = FAST_JOINTS.has(i) ? new OneEuro(0.9, 2.2) : new OneEuro(0.45, 0.25);
+    euroFilters[i] = FAST_JOINTS.has(i) ? new OneEuro(0.9, 3.0) : new OneEuro(0.45, 1.5);
   }
   return euroFilters[i];
 }
@@ -5333,6 +5333,25 @@ async function selftestV24() {
   document.getElementById("couch-remove").click();
   if (couch.entry || couch.on) throw new Error("removing the couch didn't");
   out.couch = { ballRestsAtM: +restY.toFixed(2) };
+
+  // Big fast moves come through at (nearly) full size: wave both arms 30 cm
+  // and lean the shoulders 10 cm at 1.5 Hz, then compare swing sizes.
+  T.reset(); T.step(30, 0);
+  const ampOf = (fn) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < 90; i++) {
+      T.step(1, 0, (w) => fn(w, i / 30));
+      if (i >= 30) { const v = fn.read(); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    }
+    return (hi - lo) / 2;
+  };
+  const wave = (w, t) => { const d = 0.3 * Math.sin(2 * Math.PI * 1.5 * t); for (const j of [L.L_WRIST, L.R_WRIST, L.L_INDEX, L.R_INDEX, L.L_THUMB, L.R_THUMB, L.L_PINKY, L.R_PINKY]) w[j].x += d; };
+  wave.read = () => -smoothed[L.R_WRIST].x;
+  const lean = (w, t) => { const d = 0.1 * Math.sin(2 * Math.PI * 1.5 * t); for (let j = 0; j <= L.R_PINKY; j++) w[j].x += d; };
+  lean.read = () => -smoothed[L.L_SHOULDER].x;
+  const waveAmp = ampOf(wave) / 0.3, leanAmp = ampOf(lean) / 0.1;
+  out.bigMoves = { armWave: +waveAmp.toFixed(2), shoulderLean: +leanAmp.toFixed(2) };
+  if (waveAmp < 0.75 || leanAmp < 0.75) throw new Error(`fast moves came through small: arms ${Math.round(waveAmp * 100)}%, shoulders ${Math.round(leanAmp * 100)}%`);
 
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
