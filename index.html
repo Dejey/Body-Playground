@@ -3831,6 +3831,13 @@ function firstPersonFrame(dt) {
   const first = streamCam === "first";
   headMesh.visible = !first;
   for (const l of limbs) if (FP_HIDE.has(l.seg.name)) l.mesh.visible = !first;
+  // Your arms pass right by your eyes: draw up to 1 cm from the camera (not
+  // 10 cm, which cut arms open so you saw through them), and draw their
+  // insides too, so an arm right at the lens looks solid, not hollow.
+  const near = first ? 0.01 : 0.1;
+  if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
+  const side = first ? THREE.DoubleSide : THREE.FrontSide;
+  for (const m of [avatarMat, jointMat]) if (m.side !== side) { m.side = side; m.needsUpdate = true; }
   // Mirror the picture, like the rest of the game: your right hand on the right.
   gameCanvas.style.transform = first ? "scaleX(-1)" : "";
   if (!first) return;
@@ -5182,6 +5189,7 @@ async function selftestV24() {
   headMesh.getWorldPosition(_head);
   const eyeGap = camera.position.distanceTo(_head);
   if (!hands[1].mesh.visible || limbs.find((l) => l.seg.name === "torso").mesh.visible) throw new Error("first person should show your hands and hide your torso");
+  if (camera.near > 0.02 || avatarMat.side !== THREE.DoubleSide) throw new Error("first person still cuts open arms near the eyes");
   if (eyeGap > 0.25 || headMesh.visible) throw new Error(`first person camera ${eyeGap.toFixed(2)} m from the head, head visible: ${headMesh.visible}`);
   const mk = (cx, pinched) => { const h = Array.from({ length: 21 }, () => ({ x: cx, y: 0.5 })); h[9] = { x: cx, y: 0.4 }; h[4] = { x: cx + 0.02, y: 0.45 }; h[8] = { x: cx + (pinched ? 0.025 : 0.08), y: 0.45 }; return h; };
   // 3D points: index tip 2 cm from the thumb tip when pinched, 7 cm when not.
@@ -5211,6 +5219,7 @@ async function selftestV24() {
   if (!(yawR > 0.5 && Math.abs(yawBoth) < 0.15 && yawL < -0.5)) throw new Error(`pinch turning wrong: right ${yawR.toFixed(2)}, both ${yawBoth.toFixed(2)}, left ${yawL.toFixed(2)}`);
   if (!headMesh.visible || gameCanvas.style.transform) throw new Error("leaving first person didn't restore the head / picture");
   if (!limbs.every((l) => l.mesh.visible)) throw new Error("leaving first person didn't bring the torso back");
+  if (camera.near !== 0.1 || avatarMat.side !== THREE.FrontSide) throw new Error("leaving first person didn't restore the camera's near limit");
   out.firstPerson = { eyeGapM: +eyeGap.toFixed(2), yawRight: +yawR.toFixed(2), yawLeft: +yawL.toFixed(2) };
 
   // Your couch: each kind builds, sits behind you, survives a map change,
