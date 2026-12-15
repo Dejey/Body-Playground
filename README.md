@@ -29,7 +29,7 @@ It needs internet: three.js, cannon-es, MediaPipe and PeerJS load from CDNs.
 | I | Insert things: balls, crates, balloons, signs, your own pictures |
 | 1–8 | Drop an item; Ctrl+Z undoes |
 | C | Clear everything you dropped in (your couch stays) |
-| B | Edit mode: everything freezes; drag things to move them, scroll to lift, R to turn, Delete to remove |
+| B | Edit mode: everything freezes; drag things to move them, scroll to lift, R to turn, P to pin it in place (even in mid-air), Delete to remove |
 | V | Voice: your avatar's mouth moves when you talk, and you can play with friends |
 | T | Talk on or off |
 | F | Facecam: the camera on your avatar's face |
