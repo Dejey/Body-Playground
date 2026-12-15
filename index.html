@@ -239,7 +239,12 @@
   #loading .ld-mascot { width: 110px; height: 144px; }
   #loading .ld-mascot svg { width: 100%; height: 100%; overflow: visible; }
   #loading .ld-body { animation: ld-bounce .9s ease-in-out infinite; transform-origin: 60px 150px; }
-  #loading .ld-wave { animation: ld-wave .6s ease-in-out infinite alternate; transform-origin: 82px 66px; }
+  #loading .ld-wave { animation: ld-bowl 1s ease-in-out both, ld-wave .6s 1.2s ease-in-out infinite alternate; transform-origin: 82px 66px; }
+  @keyframes ld-bowl { 0% { transform: rotate(0deg); } 40% { transform: rotate(60deg); } 70% { transform: rotate(-95deg); } 100% { transform: rotate(-150deg); } }
+  #loading .ld-held { animation: ld-let-go 1s both; }
+  @keyframes ld-let-go { 0%, 68% { opacity: 1; } 70%, 100% { opacity: 0; } }
+  #loading .ld-alley { display: flex; align-items: flex-end; }
+  #loading .ld-alley .ld-lane { margin: 0 0 12px -14px; width: min(360px, 62vw); }
   #loading .ld-swing { animation: ld-swing 1.8s ease-in-out infinite alternate; transform-origin: 38px 66px; }
   #loading .ld-shadow { animation: ld-shadow .9s ease-in-out infinite; transform-origin: 60px 156px; }
   @keyframes ld-bounce { 50% { transform: translateY(-8px); } }
@@ -259,7 +264,8 @@
     border-radius: 50%; background: #4f7cff; transition: left .4s ease-out;
   }
   #loading .ld-roll::after { content: ""; position: absolute; left: 7px; top: 5px; width: 4px; height: 4px; border-radius: 50%; background: #1c2a55; box-shadow: 6px 1px 0 #1c2a55, 2px 6px 0 #1c2a55; }
-  #loading .ld-roll { animation: ld-spin .8s linear infinite; }
+  #loading .ld-roll { animation: ld-drop .25s .7s ease-in both, ld-spin .8s .95s linear infinite; }
+  @keyframes ld-drop { from { opacity: 0; transform: translate(-14px, -22px); } to { opacity: 1; transform: none; } }
   @keyframes ld-spin { to { transform: rotate(360deg); } }
   #loading .ld-pins { position: absolute; right: 6px; top: -6px; display: flex; gap: 3px; align-items: flex-end; }
   #loading .ld-pins i {
@@ -267,10 +273,21 @@
     position: relative; transform-origin: 50% 100%; transition: transform .35s ease-in;
   }
   #loading .ld-pins i::after { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; background: #ff3b7a; }
-  #loading[data-done] .ld-roll { animation: none; }
-  #loading[data-done] .ld-pins i:nth-child(1) { transform: rotate(-75deg); }
-  #loading[data-done] .ld-pins i:nth-child(2) { transform: rotate(80deg); transition-delay: .05s; }
-  #loading[data-done] .ld-pins i:nth-child(3) { transform: rotate(70deg) translateX(4px); transition-delay: .1s; }
+  /* Done: the ball speeds into the pins, they scatter, STRIKE! */
+  #loading[data-done] .ld-roll { left: calc(100% - 26px); transition: left .3s cubic-bezier(.5,0,1,1); animation-duration: .2s; }
+  #loading .ld-pins i { transition: transform .5s cubic-bezier(.2,.7,.3,1), opacity .5s; }
+  #loading[data-done] .ld-pins i { transition-delay: .27s; }
+  #loading[data-done] .ld-pins i:nth-child(1) { transform: translate(-6px, -34px) rotate(-200deg); opacity: 0; }
+  #loading[data-done] .ld-pins i:nth-child(2) { transform: translate(14px, -46px) rotate(260deg); opacity: 0; transition-delay: .3s; }
+  #loading[data-done] .ld-pins i:nth-child(3) { transform: translate(26px, -22px) rotate(160deg); opacity: 0; transition-delay: .33s; }
+  #loading .ld-strike {
+    position: absolute; right: -8px; top: -46px; font-weight: 900; font-size: 22px; color: #ffd23a;
+    text-shadow: 0 3px 0 #b8541a; letter-spacing: .03em; opacity: 0; transform: scale(.3) rotate(-8deg); pointer-events: none;
+  }
+  #loading[data-done] .ld-strike { animation: ld-strike .5s .32s cubic-bezier(.3,1.7,.5,1) forwards; }
+  @keyframes ld-strike { to { opacity: 1; transform: scale(1) rotate(-8deg); } }
+  #loading[data-done] .ld-lane { animation: ld-shake .25s .27s; }
+  @keyframes ld-shake { 25% { transform: translateX(3px); } 50% { transform: translateX(-3px); } 75% { transform: translateX(2px); } }
   #loading[data-stage="error"] .ld-roll { background: #ff5a6a; animation: none; }
   #loading-text { font-size: 14px; color: #d6dcef; }
   #loading .ld-tip { font-size: 13px; color: #8a93ad; min-height: 22px; text-align: center; max-width: 80vw; transition: opacity .3s; }
@@ -295,6 +312,7 @@
 
 <div id="loading" data-stage="model">
   <h1 class="ld-title" id="ld-title">BODY PLAYGROUND</h1>
+  <div class="ld-alley">
   <div class="ld-mascot" aria-hidden="true">
     <svg viewBox="0 0 120 170">
       <ellipse class="ld-shadow" cx="60" cy="158" rx="30" ry="6" fill="rgba(0,0,0,.35)" />
@@ -302,8 +320,8 @@
         <rect x="45" y="112" width="13" height="42" rx="6.5" fill="#3d66e0" />
         <rect x="62" y="112" width="13" height="42" rx="6.5" fill="#3d66e0" />
         <g class="ld-swing"><rect x="32" y="62" width="12" height="42" rx="6" fill="#4f7cff" /><circle cx="38" cy="106" r="8" fill="#8fb0ff" /></g>
-        <g class="ld-wave"><rect x="76" y="62" width="12" height="42" rx="6" fill="#4f7cff" /><circle cx="82" cy="106" r="8" fill="#8fb0ff" /></g>
         <rect x="38" y="58" width="44" height="64" rx="22" fill="#4f7cff" />
+        <g class="ld-wave"><rect x="76" y="62" width="12" height="42" rx="6" fill="#4f7cff" /><circle cx="82" cy="106" r="8" fill="#8fb0ff" /><g class="ld-held"><circle cx="84" cy="114" r="11" fill="#4f7cff" stroke="#2c4cb0" stroke-width="2" /><circle cx="81" cy="110" r="1.6" fill="#1c2a55" /><circle cx="86" cy="109" r="1.6" fill="#1c2a55" /><circle cx="83" cy="115" r="1.6" fill="#1c2a55" /></g></g>
         <circle cx="60" cy="34" r="24" fill="#8fb0ff" />
         <circle cx="51" cy="32" r="4" fill="#141826" /><circle cx="69" cy="32" r="4" fill="#141826" />
         <circle cx="52.3" cy="30.6" r="1.3" fill="#fff" /><circle cx="70.3" cy="30.6" r="1.3" fill="#fff" />
@@ -311,7 +329,8 @@
       </g>
     </svg>
   </div>
-  <div class="ld-lane" aria-hidden="true"><div class="ld-roll"></div><div class="ld-pins"><i></i><i></i><i></i></div></div>
+  <div class="ld-lane" aria-hidden="true"><div class="ld-roll"></div><div class="ld-pins"><i></i><i></i><i></i></div><div class="ld-strike">STRIKE!</div></div>
+  </div>
   <div id="loading-text">Downloading game files…</div>
   <div class="ld-tip" id="ld-tip"></div>
   <div id="err"></div>
@@ -5700,7 +5719,7 @@ async function boot() {
     setLoadProgress(0.9);
     await (earlyCamera || initCamera());
     setLoadProgress(1);
-    await new Promise((r) => setTimeout(r, 500));   // let the pins fall
+    await new Promise((r) => setTimeout(r, 1100));   // watch the strike
 
     loadingEl.style.display = "none";
     if (STREAM_URL) setCleanView(true);
