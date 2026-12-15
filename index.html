@@ -2247,7 +2247,9 @@ for (const [a, b] of [
 const euroFilters = [];
 function filterFor(i) {
   if (!euroFilters[i]) {
-    euroFilters[i] = FAST_JOINTS.has(i) ? new OneEuro(1.6, 1.4) : new OneEuro(0.7, 0.25);
+    // Lower rest cutoffs take out more standing-still jitter; higher betas
+    // keep real moves quick.
+    euroFilters[i] = FAST_JOINTS.has(i) ? new OneEuro(0.9, 2.2) : new OneEuro(0.45, 0.25);
   }
   return euroFilters[i];
 }
@@ -2817,7 +2819,7 @@ function animateFace(face, level, dt, expr) {
   for (const key of EXPR_KEYS) {
     // Twitches in the readings ease out; a real blink or grin snaps in.
     const d = (expr ? expr[key] || 0 : 0) - ex[key];
-    ex[key] += d * adaptK(dt, d, 0.06, 0.3, key.startsWith("blink") ? 0.08 : 0.18, 0.04);
+    ex[key] += d * (key.startsWith("blink") ? kOf(dt, 0.025) : adaptK(dt, d, 0.06, 0.3, 0.18, 0.04));
   }
   // The mouth opens for your voice or your jaw, whichever is more.
   level = Math.max(level, clampTo((ex.jaw - 0.08) * 1.7, 0, 1));
@@ -3836,8 +3838,10 @@ function exprFromBlendshapes(bs) {
     smile: avg("mouthSmileLeft", "mouthSmileRight"),
     frown: avg("mouthFrownLeft", "mouthFrownRight"),
     jaw: g("jawOpen"),
-    blinkL: g("eyeBlinkLeft"),
-    blinkR: g("eyeBlinkRight"),
+    // Blink readings rarely pass ~0.6 even with eyes shut: rescale so a real
+    // blink closes the eye all the way and open eyes (~0.1-0.2) stay open.
+    blinkL: clampTo((g("eyeBlinkLeft") - 0.22) / 0.33, 0, 1),
+    blinkR: clampTo((g("eyeBlinkRight") - 0.22) / 0.33, 0, 1),
     browIn: g("browInnerUp"),
     browDown: avg("browDownLeft", "browDownRight"),
     browUp: avg("browOuterUpLeft", "browOuterUpRight"),
@@ -4465,7 +4469,7 @@ function animate() {
   const posedThisFrame = detectFrame(performance.now());
   // Run the face model on frames with no new body reading, so the body
   // tracker keeps its full update rate.
-  if (!posedThisFrame || performance.now() - auto.lastMs > 200) tickAutoFaces(performance.now());
+  if (!posedThisFrame || performance.now() - auto.lastMs > 90) tickAutoFaces(performance.now());
 
   // Only on frames with a fresh pose: re-snapping the kinematic bodies to the
   // same stale positions at render rate made them oscillate around their
@@ -4794,7 +4798,7 @@ async function selftestV24() {
   const headTurned = headAngles();
   T.step(30, 0, turnHead(0, 25));
   const headNodded = headAngles();
-  T.step(20, 0);
+  T.step(60, 0);   // settle fully first, so slow drift isn't counted as twitch
   const steady = headAngles();
   let headTwitch = 0;
   for (let i = 0; i < 40; i++) {
