@@ -294,7 +294,7 @@
   <div class="cp-row"><span>Brush</span><div class="seg" id="fp-size" style="width:150px"><button data-v="3">S</button><button data-v="7">M</button><button data-v="14">L</button></div></div>
   <div class="cp-row" style="gap:6px"><button class="sp-btn" id="fp-erase" style="margin-top:0">Eraser</button><button class="sp-btn" id="fp-undo" style="margin-top:0">Undo</button><button class="sp-btn" id="fp-clear" style="margin-top:0">Clear</button></div>
   <label class="fp-check"><input type="checkbox" id="fp-plain" /> Hide the normal eyes &amp; mouth on this face</label>
-  <label class="fp-check"><input type="checkbox" id="fp-auto" /> Match my real expression (smile = Happy, frown = Sad&hellip;)</label>
+  <label class="fp-check"><input type="checkbox" id="fp-auto" /> Copy my real face: smiles, blinks, eyebrows &mdash; and switch to my drawn faces</label>
   <div class="cp-hint" id="fp-auto-status" style="margin-top:4px"></div>
   <div class="cp-hint">Switch faces while you play: <b>E</b> for the next one, or <b>Shift + 1&ndash;6</b>. Friends in your multiplayer room see it too.</div>
 </div>
@@ -2664,9 +2664,16 @@ function paintFromData(paint, data) {
 }
 
 function setFacePlain(face, plain) {
+  face.plain = plain;
   for (const e of face.eyes) e.visible = !plain;
+  for (const b of face.brows) b.visible = !plain;
   face.mouth.visible = !plain;
+  if (plain) face.arc.visible = false;
 }
+
+// What the face model reads off your real face, 0-1 each. Your left eye is
+// the avatar's left eye (it faces you, like a person would).
+const EXPR_KEYS = ["smile", "frown", "jaw", "blinkL", "blinkR", "browIn", "browDown", "browUp"];
 
 function buildFace() {
   const group = new THREE.Group();
@@ -2685,10 +2692,39 @@ function buildFace() {
   mouth.position.set(0, -0.072, 0.104);
   mouth.scale.set(1.25, 0.12, 0.45);
   group.add(mouth);
-  return { group, eyes, mouth, paint, open: 0, blinkIn: 2 + Math.random() * 3, blinkT: 0 };
+  // Eyebrows: a little bar over each eye, tilted to follow the head's curve.
+  const brows = [];
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.046, 0.024, 0.12);
+    pivot.rotation.y = side * 0.36;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.0075, 0.008), dark);
+    pivot.add(bar);
+    pivot.userData = { side, bar, y: 0.024 };
+    group.add(pivot);
+    brows.push(pivot);
+  }
+  // Smile / frown: half a ring under the nose, flipped for a frown.
+  const arc = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0055, 6, 20, Math.PI),
+    new THREE.MeshStandardMaterial({ color: 0x2a1420, roughness: 0.6 }));
+  const arcHolder = new THREE.Group();
+  arcHolder.position.set(0, -0.066, 0.109);
+  arcHolder.rotation.x = 0.55;
+  arcHolder.add(arc);
+  arc.visible = false;
+  group.add(arcHolder);
+  const ex = Object.fromEntries(EXPR_KEYS.map((k) => [k, 0]));
+  return { group, eyes, brows, mouth, arc, paint, ex, plain: false, open: 0, blinkIn: 2 + Math.random() * 3, blinkT: 0 };
 }
 
-function animateFace(face, level, dt) {
+function animateFace(face, level, dt, expr) {
+  // Your real expression, when the face model can see you; eased so its
+  // ~15 readings a second turn into smooth movement.
+  const ke = kOf(dt, 0.07);
+  const ex = face.ex;
+  for (const key of EXPR_KEYS) ex[key] += ke * ((expr ? expr[key] || 0 : 0) - ex[key]);
+  // The mouth opens for your voice or your jaw, whichever is more.
+  level = Math.max(level, clampTo((ex.jaw - 0.08) * 1.7, 0, 1));
   // Opens fast and closes a touch slower — the way a jaw actually moves.
   const k = 1 - Math.exp(-dt / (level > face.open ? 0.035 : 0.09));
   face.open += k * (level - face.open);
@@ -2699,8 +2735,28 @@ function animateFace(face, level, dt) {
   face.blinkIn -= dt;
   if (face.blinkIn <= 0) { face.blinkT = 0.13; face.blinkIn = 2.2 + Math.random() * 3.5; }
   face.blinkT = Math.max(0, face.blinkT - dt);
-  const ey = face.blinkT > 0 ? 0.15 : 1;
-  for (const e of face.eyes) e.scale.y = ey;
+  if (expr) {
+    // Your own blinks and winks instead of the pretend ones.
+    face.eyes[1].scale.y = Math.max(0.12, 1 - ex.blinkL * 1.15);
+    face.eyes[0].scale.y = Math.max(0.12, 1 - ex.blinkR * 1.15);
+  } else {
+    const ey = face.blinkT > 0 ? 0.15 : 1;
+    for (const e of face.eyes) e.scale.y = ey;
+  }
+  // Brows: inner ends up for sad/worried, down for angry, all up for surprise.
+  for (const b of face.brows) {
+    const { side, bar, y } = b.userData;
+    bar.rotation.z = -side * (ex.browIn * 0.5 - ex.browDown * 0.45);
+    b.position.y = y + ex.browUp * 0.022 + ex.browIn * 0.006 - ex.browDown * 0.008;
+  }
+  // Smile or frown with the mouth shut-ish.
+  const curve = ex.smile - ex.frown;
+  face.arc.visible = !face.plain && Math.abs(curve) > 0.12;
+  face.arc.rotation.z = curve > 0 ? Math.PI : 0;
+  const c = Math.min(Math.abs(curve), 1);
+  face.arc.scale.set(0.9 + 0.6 * c, 0.45 + 0.9 * c, 1);
+  // A curved, shut mouth is just the curve — no flat line under it.
+  face.mouth.visible = !face.plain && !(face.arc.visible && face.open < 0.15);
 }
 
 localFace = buildFace();
@@ -3597,7 +3653,7 @@ setExpression(faceActive, false);
 const AUTO_KEY = "bodyPlaygroundAutoFaces";
 const EXPR_ON = 0.42;     // score an expression needs to count
 const EXPR_HOLD = 0.3;    // s it has to last before the face switches
-const FACE_EVERY_MS = 100;
+const FACE_EVERY_MS = 66;
 const auto = { on: true, lm: null, loading: false, failed: false, lastMs: 0, cand: 0, candT: 0, manualUntil: 0, scores: null, statusT: 0 };
 try { auto.on = localStorage.getItem(AUTO_KEY) !== "0"; } catch (e) { /* private mode */ }
 
@@ -3659,9 +3715,25 @@ async function ensureFaceModel() {
   return auto.lm;
 }
 
+// Raw blendshapes to the face's own expression channels.
+function exprFromBlendshapes(bs) {
+  const g = (n) => bs[n] || 0, avg = (a, b) => (g(a) + g(b)) / 2;
+  return {
+    smile: avg("mouthSmileLeft", "mouthSmileRight"),
+    frown: avg("mouthFrownLeft", "mouthFrownRight"),
+    jaw: g("jawOpen"),
+    blinkL: g("eyeBlinkLeft"),
+    blinkR: g("eyeBlinkRight"),
+    browIn: g("browInnerUp"),
+    browDown: avg("browDownLeft", "browDownRight"),
+    browUp: avg("browOuterUpLeft", "browOuterUpRight"),
+  };
+}
+const EXPR_FRESH_MS = 600;
+const freshExpr = () => (auto.expr && performance.now() - auto.exprAt < EXPR_FRESH_MS ? auto.expr : null);
+
 function tickAutoFaces(now) {
   if (!auto.on || !poseLandmarker || video.readyState < 2) return;
-  if (!EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) return;   // nothing to switch to
   if (!auto.lm) { ensureFaceModel(); return; }
   if (now - auto.lastMs < FACE_EVERY_MS) return;
   const dt = auto.lastMs ? Math.min((now - auto.lastMs) / 1000, 0.5) : FACE_EVERY_MS / 1000;
@@ -3673,8 +3745,11 @@ function tickAutoFaces(now) {
   if (!cats) { auto.scores = null; return; }   // no face in view: keep the one you have on
   const bs = {};
   for (const c of cats) bs[c.categoryName] = c.score;
+  auto.expr = exprFromBlendshapes(bs);
+  auto.exprAt = now;
   auto.scores = expressionScores(bs);
-  autoFaceStep(pickExpression(auto.scores), dt);
+  // Drawn faces switch only if you've drawn one besides Normal.
+  if (EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) autoFaceStep(pickExpression(auto.scores), dt);
   auto.statusT += dt;
   if (auto.statusT > 0.25) { auto.statusT = 0; syncAutoUI(); }
 }
@@ -3686,10 +3761,10 @@ function syncAutoUI() {
   let text = "";
   if (auto.on) {
     if (auto.failed) text = "Couldn't load expression tracking (needs internet).";
-    else if (!EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) text = "Draw a Happy, Sad… face and it'll switch to it when you make that face.";
-    else if (auto.loading || !auto.lm) text = "Loading expression tracking…";
-    else if (!auto.scores) text = "Looking for your face…";
-    else text = `Reading: ${EXPRESSIONS[pickExpression(auto.scores)]}`;
+    else if (auto.loading || !auto.lm) text = "Loading face tracking…";
+    else if (!auto.scores) text = "Looking for your face… get a bit closer to the camera.";
+    else if (!EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) text = "Copying your face. Draw a Happy, Sad… face too and it'll switch to it.";
+    else text = `Copying your face. Reading: ${EXPRESSIONS[pickExpression(auto.scores)]}`;
   }
   fpAutoStatus.textContent = text;
 }
@@ -3951,7 +4026,7 @@ function onNetData(p, msg) {
     if (p.rig) setNameTag(p);
     syncVoiceUI();
   } else if (msg.t === "p" && Array.isArray(msg.p) && msg.p.length === 99) {
-    receivePose(p, msg.p, msg.m);
+    receivePose(p, msg.p, msg.m, msg.x);
   }
 }
 
@@ -4031,7 +4106,7 @@ function ensureRig(p) {
   return p.rig;
 }
 
-function receivePose(p, arr, m) {
+function receivePose(p, arr, m, x) {
   if (!p.target) p.target = Array.from({ length: 33 }, () => new THREE.Vector3());
   const ox = SLOT_X[p.slot] ?? SLOT_X[0];
   for (let i = 0; i < 33; i++) {
@@ -4041,6 +4116,8 @@ function receivePose(p, arr, m) {
   }
   p.mouthTarget = clampTo(+m || 0, 0, 1);
   p.maxMouth = Math.max(p.maxMouth, p.mouthTarget);
+  p.expr = Array.isArray(x) && x.length === EXPR_KEYS.length
+    ? Object.fromEntries(EXPR_KEYS.map((k, i) => [k, clampTo(+x[i] || 0, 0, 1)])) : null;
   ensureRig(p);
   if (!p.cur) p.cur = p.target.map((v) => v.clone());
 }
@@ -4089,7 +4166,8 @@ function updateRemotePlayers(dt) {
     if (!p.rig || !p.cur) continue;
     for (let i = 0; i < 33; i++) p.cur[i].lerp(p.target[i], k);
     poseRig(p.rig, p.cur);
-    animateFace(p.rig.face, now - p.lastSeen > 1500 ? 0 : p.mouthTarget, dt);
+    const stale = now - p.lastSeen > 1500;
+    animateFace(p.rig.face, stale ? 0 : p.mouthTarget, dt, stale ? null : p.expr);
   }
 }
 
@@ -4105,7 +4183,9 @@ function netTick(dt) {
     arr[i * 3 + 1] = Math.round(v.y * 1000);
     arr[i * 3 + 2] = Math.round(v.z * 1000);
   }
-  netSend({ t: "p", p: arr, m: Math.round(voice.level * 100) / 100 });
+  const fe = freshExpr();
+  netSend({ t: "p", p: arr, m: Math.round(voice.level * 100) / 100,
+            x: fe ? EXPR_KEYS.map((k) => Math.round(fe[k] * 100) / 100) : null });
 }
 
 function attachRemoteAudio(p, stream) {
@@ -4276,7 +4356,7 @@ function animate() {
   if (scoreTimer > 0.25) { scoreTimer = 0; updateScore(); }
 
   sampleVoice();
-  animateFace(localFace, voice.level, dt);
+  animateFace(localFace, voice.level, dt, freshExpr());
   updateRemotePlayers(dt);
   netTick(dt);
   updateStreamCamera(dt);
@@ -4761,6 +4841,26 @@ async function selftestV24() {
   if (faceActive !== 0) throw new Error("a split-second scowl switched the face");
   const talking = { jawOpen: 0.6 };
   if (pickExpression(expressionScores(talking)) !== 0) throw new Error("just talking read as an expression");
+  // The avatar's own face copies yours: smile, frown, wink, brows.
+  const exFace = buildFace();
+  const run = (e) => { for (let i = 0; i < 25; i++) animateFace(exFace, 0, 1 / 30, e); };
+  run({ smile: 0.9 });
+  if (!exFace.arc.visible || Math.abs(exFace.arc.rotation.z - Math.PI) > 1e-6) throw new Error("a smile didn't curve the mouth up");
+  run({ frown: 0.8 });
+  if (!exFace.arc.visible || exFace.arc.rotation.z !== 0) throw new Error("a frown didn't curve the mouth down");
+  run({ blinkL: 1 });
+  if (!(exFace.eyes[1].scale.y < 0.3 && exFace.eyes[0].scale.y > 0.9)) throw new Error("a wink didn't close just the one eye");
+  run({ browIn: 0.9 });
+  const sadTilt = exFace.brows[0].userData.bar.rotation.z;
+  run({ browDown: 0.9 });
+  const angryTilt = exFace.brows[0].userData.bar.rotation.z;
+  if (!(sadTilt * angryTilt < 0)) throw new Error("sad and angry brows tilt the same way");
+  run({ jaw: 0.8 });
+  if (exFace.mouth.scale.y < 0.7) throw new Error("opening your jaw didn't open the mouth");
+  onNetData(fake, { t: "paint", d: "", plain: false });   // the earlier test hid their features
+  onNetData(fake, { t: "p", p: arr, m: 0, x: [0.9, 0, 0, 0, 0, 0, 0, 0] });
+  for (let i = 0; i < 25; i++) updateRemotePlayers(1 / 30);
+  if (!fake.rig.face.arc.visible) throw new Error("a friend's smile didn't show on their avatar");
   const modelOk = !!(await Promise.race([ensureFaceModel(), new Promise((r) => setTimeout(() => r(null), 20000))]));
   out.autoFaces = { sad: true, flickerIgnored: true, faceModelLoaded: modelOk };
   auto.cand = 0; auto.candT = 0; auto.scores = null;
@@ -4863,6 +4963,11 @@ if (params.has("demo")) {
     loadingEl.style.display = "none";
     if (STREAM_URL) setCleanView(true);
     if (params.has("mouth")) voice.demo = clampTo(+params.get("mouth") || 0, 0, 1);
+    const DEMO_EXPR = {
+      smile: { smile: 0.9 }, sad: { frown: 0.7, browIn: 0.9 }, angry: { browDown: 0.9, frown: 0.3 },
+      wow: { jaw: 0.7, browUp: 0.9, browIn: 0.5 }, wink: { blinkL: 1, smile: 0.6 },
+    }[params.get("expr")];
+    if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
     let t = 0;
     let ghost = null;
