@@ -34,6 +34,7 @@ It needs internet: three.js, cannon-es, MediaPipe and PeerJS load from CDNs.
 | P | Face paint: draw on your avatar's face (friends in your room see it) |
 | E / Shift+1–6 | Switch between the faces you've drawn (Normal, Happy, Sad, Angry, Wow, Silly) |
 | H | Hide the buttons |
+| L | Hide or show the tracking skeleton in the corner |
 | W | Walk mode |
 | Esc | Close panels |
 

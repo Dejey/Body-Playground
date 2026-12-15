@@ -68,6 +68,15 @@
   }
   #cam-video { position: absolute; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); opacity: 0; }
   #cam-overlay { position: absolute; width: 100%; height: 100%; }
+  #cam-hide, #cam-show {
+    position: fixed; z-index: 5; cursor: pointer; font: 12px system-ui, sans-serif;
+    color: #cdd6ff; background: rgba(14,18,30,.85); border: 1px solid rgba(255,255,255,.25);
+  }
+  #cam-hide { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 6px; padding: 0; line-height: 18px; font-size: 15px; }
+  #cam-show { right: 16px; bottom: 16px; padding: 5px 10px; border-radius: 8px; display: none; }
+  body.no-skel #cam-wrap { display: none; }
+  body.no-skel #cam-show { display: block; }
+  body.clean #cam-show { display: none; }
   #cam-label {
     position: absolute; bottom: 4px; left: 6px; font-size: 11px;
     color: #cdd6ff; font-family: system-ui, sans-serif; text-shadow: 0 1px 3px #000;
@@ -362,7 +371,9 @@
   <video id="cam-video" autoplay playsinline muted></video>
   <canvas id="cam-overlay"></canvas>
   <div id="cam-label">you (tracked)</div>
+  <button id="cam-hide" title="Hide the tracking skeleton (L)">&times;</button>
 </div>
+<button id="cam-show" title="Show the tracking skeleton (L)">Show tracking (L)</button>
 
 <script type="importmap">
 {
@@ -1376,6 +1387,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "i" || e.key === "I") toggleSidePanel("insert-panel");
   else if (e.key === "v" || e.key === "V") toggleSidePanel("voice-panel");
   else if (e.key === "h" || e.key === "H") setCleanView(!cleanView);
+  else if (e.key === "l" || e.key === "L") setSkeletonShown(document.body.classList.contains("no-skel"));
   else if (e.key === "f" || e.key === "F") toggleFacecam();
   else if (e.key === "p" || e.key === "P") toggleSidePanel("paint-panel");
   else if (e.key === "e" || e.key === "E") cycleExpression(e.shiftKey ? -1 : 1);
@@ -1624,7 +1636,18 @@ async function initCamera() {
   camOverlay.height = video.videoHeight || 480;
 }
 
+// The tracking-skeleton preview in the corner can be hidden (L), remembered.
+const SKEL_KEY = "bodyPlaygroundSkeleton";
+function setSkeletonShown(on, persist = true) {
+  document.body.classList.toggle("no-skel", !on);
+  if (persist) try { localStorage.setItem(SKEL_KEY, on ? "1" : "0"); } catch (e) { /* private mode */ }
+}
+try { setSkeletonShown(localStorage.getItem(SKEL_KEY) !== "0", false); } catch (e) { /* private mode */ }
+document.getElementById("cam-hide").addEventListener("click", () => setSkeletonShown(false));
+document.getElementById("cam-show").addEventListener("click", () => setSkeletonShown(true));
+
 function drawCamOverlay(result) {
+  if (document.body.classList.contains("no-skel")) return;   // hidden: skip the drawing too
   camCtx.save();
   camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
   if (!result || !result.landmarks || !result.landmarks[0]) { camCtx.restore(); return; }
@@ -4889,6 +4912,13 @@ async function selftestV24() {
   if (worstJump > 0.06) throw new Error(`crossed arms jumped ${Math.round(worstJump * 100)} cm`);
   if (worstSag < 0.99) throw new Error(`the arm behind sagged toward rest (${worstSag.toFixed(2)})`);
   out.crossedArms = { worstJumpCm: +(worstJump * 100).toFixed(1), backArmKept: true };
+
+  setSkeletonShown(false, false);
+  const skelHidden = getComputedStyle(document.getElementById("cam-wrap")).display === "none"
+    && getComputedStyle(document.getElementById("cam-show")).display !== "none";
+  setSkeletonShown(true, false);
+  if (!skelHidden || getComputedStyle(document.getElementById("cam-wrap")).display === "none") throw new Error("skeleton preview didn't hide and come back");
+  out.skeletonToggle = true;
 
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
