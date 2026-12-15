@@ -3530,24 +3530,64 @@ function buildCouch(kind, color, x, z) {
     if (solid) body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)), new CANNON.Vec3(px, py, pz));
   };
   if (kind === "gaming") {
-    // Racing-style chair: seat, tall back with a headrest, side bolsters, a
-    // gas lift and a five-star base.
-    part(0.56, 0.12, 0.52, 0, 0.5, 0, fabric);
-    part(0.08, 0.08, 0.48, -0.25, 0.58, 0, black, false);
-    part(0.08, 0.08, 0.48, 0.25, 0.58, 0, black, false);
-    part(0.54, 0.86, 0.1, 0, 0.98, -0.27, fabric);
-    part(0.12, 0.8, 0.1, -0.25, 0.98, -0.24, black, false);
-    part(0.12, 0.8, 0.1, 0.25, 0.98, -0.24, black, false);
-    part(0.3, 0.14, 0.06, 0, 1.3, -0.21, black, false);
-    part(0.06, 0.3, 0.06, 0, 0.3, 0, black);
-    for (let i = 0; i < 5; i++) {
-      const a = i * Math.PI * 2 / 5;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.32), black);
-      leg.position.set(Math.sin(a) * 0.15, 0.06, Math.cos(a) * 0.15);
-      leg.rotation.y = a;
-      g.add(leg);
+    // Racing-style gaming chair: your colour for the cushions, black trim.
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xb8bec8, metalness: 0.9, roughness: 0.25 });
+    const trim = new THREE.MeshStandardMaterial({ color: 0x17191f, roughness: 0.55 });
+    const add = (parent, geo, m, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+      const mesh = new THREE.Mesh(geo, m);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, rz);
+      mesh.scale.set(sx, sy, sz);
+      mesh.castShadow = mesh.receiveShadow = true;
+      parent.add(mesh);
+      return mesh;
+    };
+    // Rounded slab: a capsule squashed flat, standing up (Y) or lying along X.
+    const slab = (parent, w, h, d, m, x, y, z, rx = 0, ry = 0, lying = false) => {
+      const r = lying ? h / 2 : w / 2, len = Math.max((lying ? w : h) - 2 * r, 0.01);
+      const mesh = add(parent, new THREE.CapsuleGeometry(r, len, 6, 14), m, x, y, z, rx, ry, lying ? Math.PI / 2 : 0);
+      mesh.scale.z = d / (2 * r);
+      return mesh;
+    };
+    // Seat: cushion, a raised bolster down each side, a black pan under it.
+    add(g, new THREE.BoxGeometry(0.5, 0.06, 0.5), trim, 0, 0.45, 0);
+    slab(g, 0.4, 0.1, 0.5, fabric, 0, 0.52, 0.01, 0, 0, true);
+    for (const sx of [-1, 1]) slab(g, 0.5, 0.12, 0.09, trim, sx * 0.235, 0.55, 0.0, 0, Math.PI / 2, true);
+    // Back: reclined a little, rounded at the top, with wings angled in.
+    const back = new THREE.Group();
+    back.position.set(0, 0.5, -0.25);
+    back.rotation.x = -0.16;
+    g.add(back);
+    slab(back, 0.46, 0.92, 0.1, fabric, 0, 0.5, 0);
+    for (const sx of [-1, 1]) {
+      slab(back, 0.09, 0.7, 0.12, trim, sx * 0.25, 0.42, 0.03, 0, -sx * 0.4);   // side wings
+      slab(back, 0.1, 0.22, 0.11, trim, sx * 0.25, 0.8, 0.02, 0, -sx * 0.3);    // shoulder wings
+      add(back, new THREE.BoxGeometry(0.06, 0.09, 0.11), trim, sx * 0.11, 0.86, 0);   // harness slots
+      add(back, new THREE.BoxGeometry(0.025, 0.55, 0.012), trim, sx * 0.13, 0.42, 0.052);   // racing stripes
     }
-    body.addShape(new CANNON.Box(new CANNON.Vec3(0.3, 0.04, 0.3)), new CANNON.Vec3(0, 0.06, 0));
+    slab(back, 0.26, 0.09, 0.08, trim, 0, 0.76, 0.08, 0, 0, true);   // headrest pillow
+    slab(back, 0.32, 0.1, 0.08, trim, 0, 0.18, 0.08, 0, 0, true);    // lumbar pillow
+    add(back, new THREE.BoxGeometry(0.2, 0.1, 0.1), trim, 0, -0.02, -0.02);   // bracket to the seat
+    // T-armrests on posts.
+    for (const sx of [-1, 1]) {
+      add(g, new THREE.BoxGeometry(0.045, 0.22, 0.05), trim, sx * 0.3, 0.57, -0.06);
+      slab(g, 0.27, 0.035, 0.09, trim, sx * 0.3, 0.69, -0.01, 0, Math.PI / 2, true);
+    }
+    // Gas lift: chrome rod in a black sleeve.
+    add(g, new THREE.CylinderGeometry(0.025, 0.025, 0.3, 14), chrome, 0, 0.3, 0);
+    add(g, new THREE.CylinderGeometry(0.045, 0.05, 0.14, 14), trim, 0, 0.18, 0);
+    // Five-star base with casters.
+    add(g, new THREE.CylinderGeometry(0.06, 0.07, 0.06, 16), trim, 0, 0.1, 0);
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 2 / 5 + Math.PI / 5, ca = Math.cos(a), sa = Math.sin(a);
+      add(g, new THREE.BoxGeometry(0.055, 0.04, 0.3), chrome, sa * 0.17, 0.085, ca * 0.17, 0.12, a, 0);
+      add(g, new THREE.CylinderGeometry(0.03, 0.03, 0.035, 12), trim, sa * 0.32, 0.03, ca * 0.32, 0, a, Math.PI / 2);
+      add(g, new THREE.BoxGeometry(0.025, 0.04, 0.03), trim, sa * 0.32, 0.06, ca * 0.32);
+    }
+    // Solid parts for the physics: seat, back, base.
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.27, 0.07, 0.26)), new CANNON.Vec3(0, 0.5, 0));
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.27, 0.46, 0.07)), new CANNON.Vec3(0, 0.96, -0.33));
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.32, 0.05, 0.32)), new CANNON.Vec3(0, 0.06, 0));
   } else {
     const W = kind === "armchair" ? 1.0 : 2.0;
     const inner = W - 0.36;
@@ -5572,6 +5612,12 @@ if (params.has("demo")) {
     }[params.get("expr")];
     if (params.has("yaw")) firstP.yaw = +params.get("yaw") || 0;
     if (params.has("pitch")) firstP.pitch = +params.get("pitch") || 0;
+    if (params.has("view")) {
+      const v = params.get("view").split(",").map(Number);
+      CAM_HOME.pos.set(v[0], v[1], v[2]); CAM_HOME.look.set(v[3], v[4], v[5]);
+      camera.position.copy(CAM_HOME.pos); camLook.copy(CAM_HOME.look);
+    }
+    if (params.has("solo")) setInterval(() => { headMesh.visible = false; for (const l of limbs) l.mesh.visible = false; for (const h of hands) h.mesh.visible = false; }, 30);
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
