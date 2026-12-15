@@ -3750,7 +3750,7 @@ const AUTO_KEY = "bodyPlaygroundAutoFaces";
 const EXPR_ON = 0.42;     // score an expression needs to count
 const EXPR_HOLD = 0.3;    // s it has to last before the face switches
 const FACE_EVERY_MS = 66;
-const auto = { on: true, lm: null, loading: false, failed: false, lastMs: 0, cand: 0, candT: 0, manualUntil: 0, scores: null, statusT: 0 };
+const auto = { rest: {}, on: true, lm: null, loading: false, failed: false, lastMs: 0, cand: 0, candT: 0, manualUntil: 0, scores: null, statusT: 0 };
 try { auto.on = localStorage.getItem(AUTO_KEY) !== "0"; } catch (e) { /* private mode */ }
 
 const faceReady = (i) => i === 0 || !!faceSlots[i].data || faceSlots[i].plain || (i === faceActive && !paintIsEmpty(myPaint));
@@ -3768,8 +3768,11 @@ function expressionScores(bs) {
   return [
     0,                                                                   // Normal
     smile * 1.1,                                                         // Happy
-    Math.max(frown * 1.6, g("browInnerUp") * 0.9) * (1 - smile) * (1 - jaw * 0.5),  // Sad
-    browDown * 1.3 * (1 - smile),                                        // Angry
+    // Sad: worried brows (inner ends up), or a frown WITHOUT lowered brows.
+    Math.max(g("browInnerUp") * 0.95, frown * 2.2 * clampTo(1 - browDown * 2.5, 0, 1)) * (1 - smile) * (1 - jaw * 0.5),
+    // Angry: lowered, furrowed brows — the camera reads these weakly, so a
+    // little counts — strengthened by a frown or narrowed eyes.
+    Math.max(browDown * 1.8, browDown * 1.2 + frown * 1.6 + avg("eyeSquintLeft", "eyeSquintRight") * 0.4) * (1 - smile),
     Math.min(jaw * 1.4, Math.max(browUp, wide) * 1.6),                   // Wow: mouth AND eyes/brows open
     Math.max(g("mouthPucker"), g("cheekPuff"), wink > 0.5 ? wink : 0),   // Silly: pout, puffed cheeks, wink
   ];
@@ -3841,6 +3844,14 @@ function tickAutoFaces(now) {
   if (!cats) { auto.scores = null; return; }   // no face in view: keep the one you have on
   const bs = {};
   for (const c of cats) bs[c.categoryName] = c.score;
+  // Everyone's relaxed face reads a little "frowny" or "smiley" somewhere.
+  // Learn your resting level for each reading (drops fast, creeps up over
+  // ~30 s) and measure expressions from there, so small real ones count.
+  for (const name in bs) {
+    const v = bs[name], b = auto.rest[name];
+    auto.rest[name] = b === undefined ? v : b + (v - b) * (v < b ? 0.25 : 0.0025);
+    bs[name] = clampTo((v - auto.rest[name]) / Math.max(1 - auto.rest[name], 0.2), 0, 1);
+  }
   auto.expr = exprFromBlendshapes(bs);
   auto.exprAt = now;
   auto.scores = expressionScores(bs);
@@ -3860,7 +3871,13 @@ function syncAutoUI() {
     else if (auto.loading || !auto.lm) text = "Loading face tracking…";
     else if (!auto.scores) text = "Looking for your face… get a bit closer to the camera.";
     else if (!EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) text = "Copying your face. Draw a Happy, Sad… face too and it'll switch to it.";
-    else text = `Copying your face. Reading: ${EXPRESSIONS[pickExpression(auto.scores)]}`;
+    else {
+      let raw = 0, rawScore = EXPR_ON;
+      for (let i = 1; i < auto.scores.length; i++) if (auto.scores[i] > rawScore) { raw = i; rawScore = auto.scores[i]; }
+      text = raw && !faceReady(raw)
+        ? `Reading: ${EXPRESSIONS[raw]} — draw a face on the ${EXPRESSIONS[raw]} tab to use it.`
+        : `Copying your face. Reading: ${EXPRESSIONS[pickExpression(auto.scores)]}`;
+    }
   }
   fpAutoStatus.textContent = text;
 }
@@ -4985,6 +5002,10 @@ async function selftestV24() {
   autoFaceStep(pickExpression(expressionScores({ browDownLeft: 0.8, browDownRight: 0.8 })), 0.1);
   for (let i = 0; i < 3; i++) autoFaceStep(pickExpression(expressionScores({})), 0.1);
   if (faceActive !== 0) throw new Error("a split-second scowl switched the face");
+  const madFace = { browDownLeft: 0.28, browDownRight: 0.26, mouthFrownLeft: 0.1, mouthFrownRight: 0.12 };
+  if (pickExpression(expressionScores(madFace)) !== 3) throw new Error(`a frown with lowered brows didn't read as Angry (${expressionScores(madFace).map((v) => v.toFixed(2))})`);
+  const pout = { mouthFrownLeft: 0.3, mouthFrownRight: 0.3 };
+  if (pickExpression(expressionScores(pout)) !== 2) throw new Error("a frowning mouth with relaxed brows didn't read as Sad");
   const talking = { jawOpen: 0.6 };
   if (pickExpression(expressionScores(talking)) !== 0) throw new Error("just talking read as an expression");
   // The avatar's own face copies yours: smile, frown, wink, brows.
