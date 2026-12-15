@@ -1892,7 +1892,7 @@ document.getElementById("cam-hide").addEventListener("click", () => setSkeletonS
 document.getElementById("cam-show").addEventListener("click", () => setSkeletonShown(true));
 
 function drawCamOverlay(result) {
-  if (result && result.landmarks && result.landmarks[0]) firstP.noseX = result.landmarks[0][0].x;
+  if (result && result.landmarks && result.landmarks[0]) { firstP.noseX = result.landmarks[0][0].x; firstP.poseImg = result.landmarks[0]; }
   if (document.body.classList.contains("no-skel")) return;   // hidden: skip the drawing too
   camCtx.save();
   camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
@@ -4393,6 +4393,16 @@ async function ensureHandModel() {
       minHandPresenceConfidence: 0.6,
       minTrackingConfidence: 0.6,
     });
+    firstP.cropLm = await HandLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: "GPU",
+      },
+      runningMode: "IMAGE",
+      numHands: 1,
+      minHandDetectionConfidence: 0.45,
+      minHandPresenceConfidence: 0.45,
+    });
   } catch (e) {
     firstP.failed = true;
     console.warn("Hand tracking unavailable:", e);
@@ -4418,7 +4428,7 @@ function isGunSign(w) {
   return thumbOut && folded >= 2;
 }
 
-function readPinches(result) {
+function readPinches(result, gunRight) {
   const now = { left: false, right: false };
   const gunNow = { left: false, right: false };
   const hands = (result && result.landmarks) || [];
@@ -4441,6 +4451,7 @@ function readPinches(result) {
     now[side] = now[side] || pinched;
   });
   firstP.raw = now;
+  if (gunRight !== undefined) gunNow.right = gunNow.right || gunRight;   // from the zoomed-in hand
   // Gun sign also has to show on two readings in a row.
   for (const side of ["left", "right"]) {
     firstP.gunCount[side] = gunNow[side] ? firstP.gunCount[side] + 1 : 0;
@@ -4453,11 +4464,39 @@ function readPinches(result) {
   }
 }
 
+// Far from the camera your hand is a few pixels and the hand model can't find
+// it in the whole picture. The body model already knows where your wrist and
+// elbow are, so cut out a square around the hand (a bit past the wrist,
+// sized from your forearm), blow it up, and look for the hand in that.
+const CROP_PX = 256;
+const cropCanvas = document.createElement("canvas");
+cropCanvas.width = cropCanvas.height = CROP_PX;
+const cropCtx = cropCanvas.getContext("2d");
+function handCrop(lm, wr, el, vw, vh) {
+  if (!lm || !lm[wr] || !lm[el]) return null;
+  const wx = lm[wr].x * vw, wy = lm[wr].y * vh, ex = lm[el].x * vw, ey = lm[el].y * vh;
+  const fore = Math.hypot(wx - ex, wy - ey);
+  const size = clampTo(fore * 1.7, 72, Math.min(vw, vh));
+  const cx = wx + (wx - ex) * 0.35, cy = wy + (wy - ey) * 0.35;   // the hand sits past the wrist
+  const sx = clampTo(cx - size / 2, 0, vw - size), sy = clampTo(cy - size / 2, 0, vh - size);
+  return { sx, sy, size };
+}
+function gunFromCrop() {
+  const c = handCrop(firstP.poseImg, L.R_WRIST, L.R_ELBOW, video.videoWidth, video.videoHeight);
+  if (!c || !firstP.cropLm) return undefined;
+  cropCtx.drawImage(video, c.sx, c.sy, c.size, c.size, 0, 0, CROP_PX, CROP_PX);
+  const r = firstP.cropLm.detect(cropCanvas);
+  const w = r && r.worldLandmarks && r.worldLandmarks[0];
+  return w ? isGunSign(w) : undefined;   // no hand found here: let the full picture decide
+}
+
 function tickHands(now) {
   if ((streamCam !== "first" && !(blasterReady && blaster.held)) || !firstP.lm || video.readyState < 2) return;
   if (now - firstP.lastMs < 60) return;
   firstP.lastMs = now;
-  try { readPinches(firstP.lm.detectForVideo(video, now)); } catch (e) { /* skip a frame */ }
+  let gunRight;
+  if (blasterReady && blaster.held) { try { gunRight = gunFromCrop(); } catch (e) { gunRight = undefined; } }
+  try { readPinches(firstP.lm.detectForVideo(video, now), gunRight); } catch (e) { /* skip a frame */ }
 }
 
 // From your eyes the torso would fill the bottom of the view; arms and
@@ -6090,6 +6129,21 @@ async function selftestV24() {
   for (let i = 0; i < 2; i++) readPinches({ landmarks: [imgHand], worldLandmarks: [fist] });
   blaster.cool = 0; updateBlaster(1 / 60);
   if (blaster.shots.length !== shotsG + 1) throw new Error("a fist fired");
+  // Far away: a 40 px forearm still gets a zoom square around the hand, past
+  // the wrist, inside the picture; up close it grows with the forearm.
+  const farPose = []; farPose[L.R_WRIST] = { x: 0.42, y: 0.5 }; farPose[L.R_ELBOW] = { x: 0.42 + 40 / 1280, y: 0.5 };
+  const fc = handCrop(farPose, L.R_WRIST, L.R_ELBOW, 1280, 720);
+  const handPx = 0.42 * 1280 - 14;
+  if (!fc || fc.size !== 72 || !(handPx > fc.sx && handPx < fc.sx + fc.size)) throw new Error(`far-away hand crop is off: ${JSON.stringify(fc)}`);
+  const nearPose = []; nearPose[L.R_WRIST] = { x: 0.3, y: 0.4 }; nearPose[L.R_ELBOW] = { x: 0.5, y: 0.6 };
+  const nc = handCrop(nearPose, L.R_WRIST, L.R_ELBOW, 1280, 720);
+  if (!(nc.size > 400 && nc.sx >= 0 && nc.sy >= 0 && nc.sx + nc.size <= 1280 && nc.sy + nc.size <= 720)) throw new Error(`close-up hand crop is off: ${JSON.stringify(nc)}`);
+  // A gun sign seen only in the zoomed crop still fires.
+  blaster.cool = 0;
+  const shotsC = blaster.shots.length;
+  for (let i = 0; i < 2; i++) readPinches({ landmarks: [], worldLandmarks: [] }, true);
+  updateBlaster(1 / 60);
+  if (blaster.shots.length !== shotsC + 1) throw new Error("a finger-gun seen in the zoomed-in hand didn't fire");
   readPinches({ landmarks: [], worldLandmarks: [] });
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "u" }));
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("U didn't put the blaster back");
@@ -6102,6 +6156,15 @@ async function selftestV24() {
   if (!sanitizeLook(lookForNet()).phones) throw new Error("friends wouldn't see the headphones");
   look.phones = phonesWas; applyLook();
   out.headphones = true;
+
+  // The zoom-in hand model loads and runs on a crop.
+  ensureHandModel();
+  for (let i = 0; i < 300 && (firstP.loading || !firstP.cropLm) && !firstP.failed; i++) await new Promise((r) => setTimeout(r, 100));
+  if (!firstP.cropLm) throw new Error("the zoom-in hand model didn't load");
+  cropCtx.fillStyle = "#888"; cropCtx.fillRect(0, 0, CROP_PX, CROP_PX);
+  const blank = firstP.cropLm.detect(cropCanvas);
+  if (!blank || (blank.landmarks && blank.landmarks.length)) throw new Error("hand model saw a hand in a blank crop");
+  out.handCropModel = true;
 
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
