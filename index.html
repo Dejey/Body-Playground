@@ -2613,15 +2613,75 @@ const PAINT_KEY = "bodyPlaygroundFacePaint";
 const PAINT_MAX = 150000;   // chars of image data accepted from other players
 
 function makePaintLayer() {
-  const canvas = document.createElement("canvas");
+  const canvas = document.createElement("canvas");   // what you draw on
   canvas.width = canvas.height = PAINT_PX;
-  const tex = new THREE.CanvasTexture(canvas);
+  const view = document.createElement("canvas");     // what the face wears: your drawing, moving with your face
+  view.width = view.height = PAINT_PX;
+  const tex = new THREE.CanvasTexture(view);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.6 });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(PAINT_R, 40, 32,
     Math.PI / 2 - PAINT_PHI, 2 * PAINT_PHI, Math.PI / 2 - PAINT_THETA, 2 * PAINT_THETA), mat);
   mesh.renderOrder = 2;   // after the (slightly see-through) head
-  return { canvas, ctx: canvas.getContext("2d", { willReadFrequently: true }), tex, mesh };
+  return { canvas, ctx: canvas.getContext("2d", { willReadFrequently: true }), view, vctx: view.getContext("2d"),
+           tex, mesh, dirty: true, empty: true, key: "" };
+}
+
+// Your drawing moves with your face: what you drew around the eyes squashes
+// shut when you blink, the mouth area stretches open, bends into a smile or
+// a frown, and the brow area rises, furrows or worries. Done by redrawing
+// slices of the drawing onto the face's texture, only when something changed.
+let PAINT_EYES = null, PAINT_MOUTH = null;
+function paintAnchors() {
+  if (!PAINT_EYES) {
+    PAINT_EYES = [paintPx(-0.045, -0.015, 0.117), paintPx(0.045, -0.015, 0.117)];   // eyes[0], eyes[1]
+    PAINT_MOUTH = paintPx(0, -0.072, 0.104);
+  }
+}
+const EYE_W = 58, EYE_H = 44, BROW_H = 42, MOUTH_W = 118, MOUTH_H = 64, SLICE = 3;
+
+function renderPaintView(face) {
+  const p = face.paint, ex = face.ex;
+  const blink = [1 - face.eyes[0].scale.y, 1 - face.eyes[1].scale.y];
+  const curve = ex.smile - ex.frown, open = face.open;
+  const brow = ex.browIn - ex.browDown;
+  const key = [blink[0], blink[1], curve, open, brow, ex.browUp].map((v) => Math.round(v * 25)).join();
+  if (!p.dirty && key === p.key) return;
+  if (p.dirty) p.empty = paintIsEmpty(p);
+  p.dirty = false;
+  p.key = key;
+  const v = p.vctx, src = p.canvas;
+  v.clearRect(0, 0, PAINT_PX, PAINT_PX);
+  if (!p.empty) {
+    paintAnchors();
+    v.drawImage(src, 0, 0);
+    PAINT_EYES.forEach(([cx, cy], i) => {
+      // Eye: squash toward its middle as the lid closes.
+      const s = Math.max(0.08, 1 - blink[i]);
+      const ex0 = cx - EYE_W / 2, ey0 = cy - EYE_H / 2;
+      v.clearRect(ex0, ey0, EYE_W, EYE_H);
+      v.drawImage(src, ex0, ey0, EYE_W, EYE_H, ex0, cy - EYE_H * s / 2, EYE_W, EYE_H * s);
+      // Brow above it: lifted, and tilted at the inner end.
+      const by0 = ey0 - BROW_H;
+      v.clearRect(ex0, by0, EYE_W, BROW_H);
+      const innerRight = cx < PAINT_PX / 2;   // the inner end faces the middle of the face
+      for (let x = 0; x < EYE_W; x += SLICE) {
+        const t = innerRight ? x / EYE_W : 1 - x / EYE_W;   // 0 outer end -> 1 inner end
+        const dy = -ex.browUp * 12 - brow * 13 * t;
+        v.drawImage(src, ex0 + x, by0, SLICE, BROW_H, ex0 + x, by0 + dy, SLICE, BROW_H);
+      }
+    });
+    // Mouth: corners up for a smile, down for a frown; opens downward.
+    const [mx, my] = PAINT_MOUTH;
+    const mx0 = mx - MOUTH_W / 2, my0 = my - MOUTH_H / 2;
+    v.clearRect(mx0, my0, MOUTH_W, MOUTH_H);
+    for (let x = 0; x < MOUTH_W; x += SLICE) {
+      const d = (x + SLICE / 2 - MOUTH_W / 2) / (MOUTH_W / 2);
+      const dy = -curve * 13 * d * d;
+      v.drawImage(src, mx0 + x, my0, SLICE, MOUTH_H, mx0 + x, my0 + dy, SLICE, MOUTH_H * (1 + open * 0.7));
+    }
+  }
+  p.tex.needsUpdate = true;
 }
 
 // Where a point on the head (head-local metres) lands on the paint canvas.
@@ -2647,7 +2707,7 @@ function paintToData(paint) {
 function paintFromData(paint, data) {
   const seq = paint.seq = (paint.seq || 0) + 1;
   paint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
-  paint.tex.needsUpdate = true;
+  paint.dirty = true;
   if (typeof data !== "string" || !/^data:image\/(png|webp);base64,/.test(data) || data.length > PAINT_MAX) return Promise.resolve();
   return new Promise((done) => {
     const img = new Image();
@@ -2655,7 +2715,7 @@ function paintFromData(paint, data) {
       if (seq !== paint.seq) return done();   // a newer face arrived meanwhile
       paint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
       paint.ctx.drawImage(img, 0, 0, PAINT_PX, PAINT_PX);
-      paint.tex.needsUpdate = true;
+      paint.dirty = true;
       done();
     };
     img.onerror = () => done();
@@ -2757,6 +2817,7 @@ function animateFace(face, level, dt, expr) {
   face.arc.scale.set(0.9 + 0.6 * c, 0.45 + 0.9 * c, 1);
   // A curved, shut mouth is just the curve — no flat line under it.
   face.mouth.visible = !face.plain && !(face.arc.visible && face.open < 0.15);
+  renderPaintView(face);
 }
 
 localFace = buildFace();
@@ -2907,9 +2968,18 @@ function updateStreamCamera(dt) {
       fov = 38;
     }
   }
-  const k = 1 - Math.exp(-dt / 0.3);
-  camera.position.lerp(_camPos, k);
-  camLook.lerp(_camTgt, k);
+  // Up and down is caught almost at once — a jump has to stay in shot — while
+  // sideways and depth drift is eased, so small sways don't shake the view.
+  // The close shots follow faster than the wide ones: there you fill the frame.
+  const tight = streamCam === "face" || streamCam === "close";
+  const kXZ = kOf(dt, tight ? 0.15 : 0.25), kY = kOf(dt, tight ? 0.045 : 0.09);
+  camera.position.x += (_camPos.x - camera.position.x) * kXZ;
+  camera.position.z += (_camPos.z - camera.position.z) * kXZ;
+  camera.position.y += (_camPos.y - camera.position.y) * kY;
+  camLook.x += (_camTgt.x - camLook.x) * kXZ;
+  camLook.z += (_camTgt.z - camLook.z) * kXZ;
+  camLook.y += (_camTgt.y - camLook.y) * kY;
+  const k = kOf(dt, 0.3);   // zoom eases as before
   camera.lookAt(camLook);
   if (Math.abs(camera.fov - fov) > 0.01) {
     camera.fov += (fov - camera.fov) * k;
@@ -3491,7 +3561,7 @@ function paintStroke(x0, y0, x1, y1) {
   c.lineCap = c.lineJoin = "round";
   c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
   c.globalCompositeOperation = "source-over";
-  myPaint.tex.needsUpdate = true;
+  myPaint.dirty = true;
 }
 
 // Expressions: one drawing per face, worn one at a time. E flips through the
@@ -3618,13 +3688,13 @@ document.getElementById("fp-undo").addEventListener("click", () => {
   const prev = paintState.undo.pop();
   if (!prev) return;
   myPaint.ctx.putImageData(prev, 0, 0);
-  myPaint.tex.needsUpdate = true;
+  myPaint.dirty = true;
   paintChanged();
 });
 document.getElementById("fp-clear").addEventListener("click", () => {
   paintState.undo.push(myPaint.ctx.getImageData(0, 0, PAINT_PX, PAINT_PX));
   myPaint.ctx.clearRect(0, 0, PAINT_PX, PAINT_PX);
-  myPaint.tex.needsUpdate = true;
+  myPaint.dirty = true;
   paintChanged();
 });
 document.getElementById("paint-btn").addEventListener("click", () => toggleSidePanel("paint-panel"));
@@ -4756,6 +4826,14 @@ async function selftestV24() {
   if (faceDist > 1.2 || Math.abs(onScreen.x) > 0.15 || Math.abs(onScreen.y) > 0.3) {
     throw new Error(`facecam missed the face: ${faceDist.toFixed(2)} m away, at ${onScreen.x.toFixed(2)}, ${onScreen.y.toFixed(2)} on screen`);
   }
+  // A sudden 40 cm jump: within 0.1 s the camera has followed most of the way.
+  const camY0 = camera.position.y;
+  headMesh.position.y += 0.4;
+  for (let i = 0; i < 6; i++) updateStreamCamera(1 / 60);
+  const caught = (camera.position.y - camY0) / 0.4;
+  headMesh.position.y -= 0.4;
+  if (caught < 0.8) throw new Error(`facecam only followed ${Math.round(caught * 100)}% of a jump after 0.1 s`);
+  out.jumpFollow = +caught.toFixed(2);
   out.facecam = { distM: +faceDist.toFixed(2), headOnScreen: [+onScreen.x.toFixed(2), +onScreen.y.toFixed(2)] };
   toggleFacecam(false);
   if (streamCam !== "follow") throw new Error(`turning the facecam off went to ${streamCam}, not back to follow`);
@@ -4796,7 +4874,7 @@ async function selftestV24() {
   if (!paintIsEmpty(fake.rig.face.paint)) throw new Error("bad paint data wasn't refused");
   out.facePaint = { sentKB: +(sent.length / 1024).toFixed(1), eyeAt: [Math.round(ex), Math.round(ey)] };
   myPaint.ctx.putImageData(mine, 0, 0);
-  myPaint.tex.needsUpdate = true;
+  myPaint.dirty = true;
 
   // Expressions: draw on "Sad", hide its built-in features, switch away and
   // back. Everything of yours — slots, active face, the save — is put back.
@@ -4857,6 +4935,24 @@ async function selftestV24() {
   if (!(sadTilt * angryTilt < 0)) throw new Error("sad and angry brows tilt the same way");
   run({ jaw: 0.8 });
   if (exFace.mouth.scale.y < 0.7) throw new Error("opening your jaw didn't open the mouth");
+  // Drawings move too: a line drawn above an eye folds down on a blink, and
+  // one across the mouth drops when the jaw opens.
+  paintAnchors();
+  const dFace = buildFace();
+  const [[e0x, e0y]] = PAINT_EYES, [dmx, dmy] = PAINT_MOUTH;
+  const dc = dFace.paint.ctx;
+  dc.fillStyle = "#000";
+  dc.fillRect(e0x - 15, e0y - 16, 30, 4);
+  dc.fillRect(dmx - 30, dmy - 4, 60, 4);
+  dFace.paint.dirty = true;
+  const alphaAt = (x, y) => dFace.paint.vctx.getImageData(Math.round(x), Math.round(y), 1, 1).data[3];
+  for (let i = 0; i < 25; i++) animateFace(dFace, 0, 1 / 30, {});
+  const lidOpen = alphaAt(e0x, e0y - 14), mouthShut = alphaAt(dmx, dmy - 2);
+  for (let i = 0; i < 25; i++) animateFace(dFace, 0, 1 / 30, { blinkR: 1, jaw: 0.9 });
+  const lidShut = alphaAt(e0x, e0y - 14), mouthOpenOld = alphaAt(dmx, dmy - 2);
+  if (!(lidOpen > 0 && lidShut === 0)) throw new Error(`a drawn eye didn't blink (${lidOpen} -> ${lidShut})`);
+  if (!(mouthShut > 0 && mouthOpenOld === 0)) throw new Error(`a drawn mouth didn't open (${mouthShut} -> ${mouthOpenOld})`);
+  out.drawingsMove = true;
   onNetData(fake, { t: "paint", d: "", plain: false });   // the earlier test hid their features
   onNetData(fake, { t: "p", p: arr, m: 0, x: [0.9, 0, 0, 0, 0, 0, 0, 0] });
   for (let i = 0; i < 25; i++) updateRemotePlayers(1 / 30);
