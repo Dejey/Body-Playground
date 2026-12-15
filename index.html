@@ -323,6 +323,11 @@
   <input type="file" id="ins-upload" accept="image/*" multiple hidden />
   <div class="cp-label">Sign</div>
   <div class="cp-row" style="margin-top:0"><input id="ins-text" class="sp-input" maxlength="24" placeholder="Type a word or a name&hellip;" /><button class="sp-btn small" id="ins-text-add">Add</button></div>
+  <div class="cp-label">Your couch</div>
+  <div class="seg" id="couch-kind"><button data-v="sofa">Sofa</button><button data-v="armchair">Armchair</button><button data-v="gaming">Gaming chair</button></div>
+  <div class="cp-row"><span>Colour</span><input type="color" id="couch-color" style="width:60px;height:28px;border:none;background:none;cursor:pointer" /></div>
+  <div class="cp-row" style="margin-top:6px"><button class="sp-btn small" id="couch-place" style="flex:1">Put it behind me</button><button class="sp-btn small" id="couch-remove">Remove</button></div>
+  <div class="cp-hint">Sitting while you stream? It goes right behind where you are and stays there, even when you switch maps.</div>
   <button class="sp-btn" id="ins-undo">Undo last (Ctrl+Z)</button>
   <div class="cp-hint">Click the floor to drop more of the last thing you picked. Keys 1&ndash;8 drop items with this panel closed.</div>
 </div>
@@ -802,7 +807,9 @@ function disposeEntry(e) {
   });
 }
 
+var couchReady = false;   // the couch code further down sets this
 function clearObjects() {
+  if (couchReady) couch.entry = null;
   for (const p of pins) disposeEntry(p);
   pins.length = 0;
   for (const p of props) disposeEntry(p);
@@ -1050,6 +1057,7 @@ function loadMap(index, announce = true) {
   const map = MAPS[currentMap];
 
   clearObjects();
+  if (couchReady && couch.on) queueMicrotask(() => placeCouch(couch.at));   // your couch comes along
 
   world.gravity.set(0, map.gravity, 0);
   groundPropContact.friction = map.friction;
@@ -3050,7 +3058,10 @@ function updateStreamCamera(dt) {
   // eased right out, so the view itself doesn't shake.
   const tight = streamCam === "face" || streamCam === "close" || streamCam === "first";
   firstPersonFrame(dt);
-  const ease = (cur, tgt, isY) => cur + (tgt - cur) * (isY
+  const fp = streamCam === "first";
+  const ease = (cur, tgt, isY) => cur + (tgt - cur) * (fp
+    ? adaptK(dt, tgt - cur, 0.03, 0.2, 0.22, 0.07)   // your eyes: steady, still keeps up with a jump
+    : isY
     ? adaptK(dt, tgt - cur, 0.02, 0.12, tight ? 0.35 : 0.4, tight ? 0.04 : 0.08)
     : adaptK(dt, tgt - cur, 0.03, 0.15, 0.45, tight ? 0.12 : 0.2));
   camera.position.set(ease(camera.position.x, _camPos.x), ease(camera.position.y, _camPos.y, true), ease(camera.position.z, _camPos.z));
@@ -3488,6 +3499,115 @@ ITEMS.forEach((it, i) => {
   insItemsEl.appendChild(b);
 });
 
+// ---------------------------------------------------------------------------
+// Your couch: a sofa, armchair or gaming chair in your colour, placed right
+// behind you for streamers who sit. It's fixed in place (things bounce off
+// it), there's only one, and it's remembered — kind, colour and spot.
+// ---------------------------------------------------------------------------
+const COUCH_KEY = "bodyPlaygroundCouch";
+couchReady = true;
+const couch = { kind: "sofa", color: "#7a5c4d", on: false, at: null, entry: null };
+try { Object.assign(couch, JSON.parse(localStorage.getItem(COUCH_KEY) || "{}"), { entry: null }); } catch (e) { /* private mode */ }
+if (!["sofa", "armchair", "gaming"].includes(couch.kind)) couch.kind = "sofa";
+if (!/^#[0-9a-f]{6}$/i.test(couch.color)) couch.color = "#7a5c4d";
+const saveCouch = () => { try { localStorage.setItem(COUCH_KEY, JSON.stringify({ kind: couch.kind, color: couch.color, on: couch.on, at: couch.at })); } catch (e) { /* private mode */ } };
+
+function buildCouch(kind, color, x, z) {
+  const g = new THREE.Group();
+  const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: propMat, position: new CANNON.Vec3(x, 0, z) });
+  const fabric = new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+  const darker = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.7), roughness: 0.9 });
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x2b2420, roughness: 0.6 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x1b1d24, roughness: 0.5 });
+  // A box both seen and solid; positions are relative to the couch's spot.
+  const part = (w, h, d, px, py, pz, m, solid = true, round = 0) => {
+    const geo = round ? new THREE.CapsuleGeometry(round, Math.max(w - 2 * round, 0.01), 4, 10) : new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geo, m);
+    if (round) { mesh.rotation.z = Math.PI / 2; mesh.scale.set(h / (2 * round), 1, d / (2 * round)); }
+    mesh.position.set(px, py, pz);
+    mesh.castShadow = mesh.receiveShadow = true;
+    g.add(mesh);
+    if (solid) body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)), new CANNON.Vec3(px, py, pz));
+  };
+  if (kind === "gaming") {
+    // Racing-style chair: seat, tall back with a headrest, side bolsters, a
+    // gas lift and a five-star base.
+    part(0.56, 0.12, 0.52, 0, 0.5, 0, fabric);
+    part(0.08, 0.08, 0.48, -0.25, 0.58, 0, black, false);
+    part(0.08, 0.08, 0.48, 0.25, 0.58, 0, black, false);
+    part(0.54, 0.86, 0.1, 0, 0.98, -0.27, fabric);
+    part(0.12, 0.8, 0.1, -0.25, 0.98, -0.24, black, false);
+    part(0.12, 0.8, 0.1, 0.25, 0.98, -0.24, black, false);
+    part(0.3, 0.14, 0.06, 0, 1.3, -0.21, black, false);
+    part(0.06, 0.3, 0.06, 0, 0.3, 0, black);
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 2 / 5;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.32), black);
+      leg.position.set(Math.sin(a) * 0.15, 0.06, Math.cos(a) * 0.15);
+      leg.rotation.y = a;
+      g.add(leg);
+    }
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.3, 0.04, 0.3)), new CANNON.Vec3(0, 0.06, 0));
+  } else {
+    const W = kind === "armchair" ? 1.0 : 2.0;
+    const inner = W - 0.36;
+    part(W, 0.2, 0.86, 0, 0.2, -0.08, darker);                             // base
+    const n = kind === "armchair" ? 1 : 2;                                 // seat cushions
+    for (let i = 0; i < n; i++) part(inner / n - 0.02, 0.14, 0.7, (i - (n - 1) / 2) * inner / n, 0.37, 0.0, fabric, true, 0.06);
+    part(W, 0.55, 0.2, 0, 0.6, -0.42, darker);                             // back
+    for (let i = 0; i < n; i++) part(inner / n - 0.02, 0.42, 0.14, (i - (n - 1) / 2) * inner / n, 0.62, -0.27, fabric, false, 0.06);
+    for (const sx of [-1, 1]) part(0.18, 0.5, 0.86, sx * (W / 2 - 0.09), 0.38, -0.08, fabric, true, 0.08);   // arms
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) part(0.06, 0.1, 0.06, sx * (W / 2 - 0.08), 0.05, -0.08 + sz * 0.36, legMat, false);
+  }
+  world.addBody(body);
+  g.position.set(x, 0, z);
+  scene.add(g);
+  const entry = { body, mesh: g, couch: true };
+  props.push(entry);
+  return entry;
+}
+
+function removeCouch() {
+  if (!couch.entry) return;
+  removeEntries([couch.entry]);
+  couch.entry = null;
+}
+// at: where it goes ({x, z}); without one it goes right behind you, so the
+// front of the seat is under your hips.
+function placeCouch(at) {
+  removeCouch();
+  let x, z;
+  if (at && Number.isFinite(at.x) && Number.isFinite(at.z)) ({ x, z } = at);
+  else { [x, z] = playerXZ(); z -= couch.kind === "gaming" ? 0.12 : 0.22; }
+  couch.entry = buildCouch(couch.kind, couch.color, x, z);
+  couch.on = true;
+  couch.at = { x: +x.toFixed(3), z: +z.toFixed(3) };
+  saveCouch();
+  syncCouchUI();
+  return couch.entry;
+}
+function syncCouchUI() {
+  for (const b of document.querySelectorAll("#couch-kind button")) b.classList.toggle("active", b.dataset.v === couch.kind);
+  document.getElementById("couch-color").value = couch.color;
+  document.getElementById("couch-place").textContent = couch.on ? "Move it behind me" : "Put it behind me";
+}
+for (const b of document.querySelectorAll("#couch-kind button")) {
+  b.addEventListener("click", () => { couch.kind = b.dataset.v; if (couch.on) placeCouch(); else { saveCouch(); syncCouchUI(); } });
+}
+document.getElementById("couch-color").addEventListener("input", (e) => {
+  couch.color = e.target.value;
+  if (couch.entry) couch.entry.mesh.traverse((o) => {
+    if (o.material && o.material.roughness === 0.9) {
+      const base = new THREE.Color(couch.color);
+      o.material.color.copy(o.material === couch.entry.mesh.children[0].material ? base : base);
+    }
+  });
+  if (couch.on) placeCouch(couch.at); else saveCouch();
+});
+document.getElementById("couch-place").addEventListener("click", () => placeCouch());
+document.getElementById("couch-remove").addEventListener("click", () => { removeCouch(); couch.on = false; saveCouch(); syncCouchUI(); });
+syncCouchUI();
+
 function renderThumbs() {
   insThumbsEl.textContent = "";
   if (!pics.length) {
@@ -3548,6 +3668,7 @@ gameCanvas.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || cleanView || !insertPanel.classList.contains("open")) return;
   const r = gameCanvas.getBoundingClientRect();
   _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  if (streamCam === "first") _ndc.x = -_ndc.x;   // the picture is mirrored in first person
   raycaster.setFromCamera(_ndc, camera);
   if (raycaster.ray.intersectPlane(floorPlane, _hit)) spawnItem(lastPick.kind, { x: _hit.x, z: _hit.z }, lastPick.extra);
 });
@@ -3679,66 +3800,15 @@ function tickHands(now) {
   try { readPinches(firstP.lm.detectForVideo(video, now)); } catch (e) { /* skip a frame */ }
 }
 
-// Your own hands as seen from your eyes: a mitten (palm, four fingers, a
-// thumb) instead of the ball the other views use, pointing the way the
-// tracker's index and pinky points say your hand points.
-const FP_HIDE = new Set(["torso", "lUpperArm", "rUpperArm"]);   // they'd fill the bottom of the view
-function makeMitten(side) {
-  const g = new THREE.Group();
-  const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), jointMat);
-  palm.scale.set(0.045, 0.02, 0.05);
-  g.add(palm);
-  for (let f = 0; f < 4; f++) {
-    const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.045 - Math.abs(f - 1.5) * 0.008, 3, 6), jointMat);
-    finger.rotation.x = Math.PI / 2;
-    finger.position.set((f - 1.5) * 0.021, 0, 0.068);
-    g.add(finger);
-  }
-  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.03, 3, 6), jointMat);
-  thumb.rotation.set(Math.PI / 2, 0, side * 0.9);
-  thumb.rotation.order = "ZXY";
-  thumb.position.set(side * 0.052, 0.004, 0.022);
-  g.add(thumb);
-  g.scale.setScalar(1.7);   // a little big, like hands in a first-person game
-  g.visible = false;
-  scene.add(g);
-  return g;
-}
-const mittens = [makeMitten(1), makeMitten(-1)];   // hands[0] is the L_WRIST hand
-const MITTEN_PTS = [[L.L_WRIST, L.L_INDEX, L.L_PINKY, L.L_ELBOW], [L.R_WRIST, L.R_INDEX, L.R_PINKY, L.R_ELBOW]];
-const _mF = new THREE.Vector3(), _mS = new THREE.Vector3(), _mU = new THREE.Vector3(), _mM = new THREE.Matrix4(), _mQ = new THREE.Quaternion();
-function placeMittens(on, dt) {
-  mittens.forEach((m, i) => {
-    hands[i].mesh.visible = !on;
-    m.visible = on && !!smoothed;
-    if (!m.visible) return;
-    const [wr, ix, pk, el] = MITTEN_PTS[i];
-    m.position.copy(hands[i].mesh.position);
-    m.updateMatrixWorld();
-    // Forward: wrist to the knuckles (or along the forearm if they're lost).
-    _mF.addVectors(smoothed[ix], smoothed[pk]).multiplyScalar(0.5).sub(smoothed[wr]);
-    const knuckles = _mF.length();
-    _mU.subVectors(smoothed[wr], smoothed[el]).normalize();   // along the forearm
-    // Knuckles lost or bent back on themselves: point along the forearm.
-    if (knuckles < 0.02 || knuckles > 0.2 || _mF.dot(_mU) < 0) _mF.copy(_mU);
-    else _mF.normalize().lerp(_mU, 0.35).normalize();
-    _mS.subVectors(smoothed[ix], smoothed[pk]);
-    _mS.addScaledVector(_mF, -_mS.dot(_mF));
-    if (_mS.lengthSq() < 1e-5) _mS.set(1, 0, 0).addScaledVector(_mF, -_mF.x);
-    _mS.normalize();
-    _mU.crossVectors(_mF, _mS);
-    _mM.makeBasis(_mS, _mU, _mF);
-    _mQ.setFromRotationMatrix(_mM);
-    m.quaternion.slerp(_mQ, kOf(dt, 0.08));
-  });
-}
+// From your eyes the torso would fill the bottom of the view; arms and
+// hands stay as they are everywhere else.
+const FP_HIDE = new Set(["torso"]);
 
 // Called every frame from the stream camera.
 function firstPersonFrame(dt) {
   const first = streamCam === "first";
   headMesh.visible = !first;
   for (const l of limbs) if (FP_HIDE.has(l.seg.name)) l.mesh.visible = !first;
-  placeMittens(first, dt);
   // Mirror the picture, like the rest of the game: your right hand on the right.
   gameCanvas.style.transform = first ? "scaleX(-1)" : "";
   if (!first) return;
@@ -5089,7 +5159,7 @@ async function selftestV24() {
   for (let i = 0; i < 60; i++) updateStreamCamera(1 / 60);
   headMesh.getWorldPosition(_head);
   const eyeGap = camera.position.distanceTo(_head);
-  if (!mittens[1].visible || hands[1].mesh.visible || limbs.find((l) => l.seg.name === "torso").mesh.visible) throw new Error("first person still shows the ball hands or your own torso");
+  if (!hands[1].mesh.visible || limbs.find((l) => l.seg.name === "torso").mesh.visible) throw new Error("first person should show your hands and hide your torso");
   if (eyeGap > 0.25 || headMesh.visible) throw new Error(`first person camera ${eyeGap.toFixed(2)} m from the head, head visible: ${headMesh.visible}`);
   const mk = (cx, pinched) => { const h = Array.from({ length: 21 }, () => ({ x: cx, y: 0.5 })); h[9] = { x: cx, y: 0.4 }; h[4] = { x: cx + 0.02, y: 0.45 }; h[8] = { x: cx + (pinched ? 0.025 : 0.08), y: 0.45 }; return h; };
   firstP.noseX = 0.5;
@@ -5107,8 +5177,32 @@ async function selftestV24() {
   updateStreamCamera(1 / 60);
   if (!(yawR > 0.5 && Math.abs(yawBoth) < 0.15 && yawL < -0.5)) throw new Error(`pinch turning wrong: right ${yawR.toFixed(2)}, both ${yawBoth.toFixed(2)}, left ${yawL.toFixed(2)}`);
   if (!headMesh.visible || gameCanvas.style.transform) throw new Error("leaving first person didn't restore the head / picture");
-  if (!hands[0].mesh.visible || mittens[0].visible || !limbs.every((l) => l.mesh.visible)) throw new Error("leaving first person didn't bring the arms and ball hands back");
+  if (!limbs.every((l) => l.mesh.visible)) throw new Error("leaving first person didn't bring the torso back");
   out.firstPerson = { eyeGapM: +eyeGap.toFixed(2), yawRight: +yawR.toFixed(2), yawLeft: +yawL.toFixed(2) };
+
+  // Your couch: each kind builds, sits behind you, survives a map change,
+  // and a ball dropped on it lands on it instead of falling through.
+  for (const kind of ["sofa", "armchair", "gaming"]) {
+    couch.kind = kind;
+    const ce = placeCouch();
+    if (!ce || !ce.mesh.children.length || ce.body.shapes.length < 2) throw new Error(`couch ${kind} built nothing`);
+    const [cpx, cpz] = playerXZ();
+    if (!(ce.body.position.z < cpz)) throw new Error(`couch ${kind} isn't behind you`);
+  }
+  couch.kind = "sofa";
+  placeCouch();
+  loadMap(currentMap, false);
+  await Promise.resolve();
+  if (!couch.entry || !props.includes(couch.entry)) throw new Error("the couch vanished on a map change");
+  const cBall = new CANNON.Body({ mass: 0.4, shape: new CANNON.Sphere(0.12), position: new CANNON.Vec3(couch.entry.body.position.x + 0.3, 1.2, couch.entry.body.position.z) });
+  world.addBody(cBall);
+  for (let i = 0; i < 120; i++) world.step(1 / 60);
+  const restY = cBall.position.y;
+  world.removeBody(cBall);
+  if (!(restY > 0.4)) throw new Error(`a ball fell through the couch (rested at ${restY.toFixed(2)} m)`);
+  document.getElementById("couch-remove").click();
+  if (couch.entry || couch.on) throw new Error("removing the couch didn't");
+  out.couch = { ballRestsAtM: +restY.toFixed(2) };
 
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
@@ -5436,6 +5530,7 @@ if (params.has("demo")) {
     }[params.get("expr")];
     if (params.has("yaw")) firstP.yaw = +params.get("yaw") || 0;
     if (params.has("pitch")) firstP.pitch = +params.get("pitch") || 0;
+    if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
     let t = 0;
