@@ -294,6 +294,8 @@
   <div class="cp-row"><span>Brush</span><div class="seg" id="fp-size" style="width:150px"><button data-v="3">S</button><button data-v="7">M</button><button data-v="14">L</button></div></div>
   <div class="cp-row" style="gap:6px"><button class="sp-btn" id="fp-erase" style="margin-top:0">Eraser</button><button class="sp-btn" id="fp-undo" style="margin-top:0">Undo</button><button class="sp-btn" id="fp-clear" style="margin-top:0">Clear</button></div>
   <label class="fp-check"><input type="checkbox" id="fp-plain" /> Hide the normal eyes &amp; mouth on this face</label>
+  <label class="fp-check"><input type="checkbox" id="fp-auto" /> Match my real expression (smile = Happy, frown = Sad&hellip;)</label>
+  <div class="cp-hint" id="fp-auto-status" style="margin-top:4px"></div>
   <div class="cp-hint">Switch faces while you play: <b>E</b> for the next one, or <b>Shift + 1&ndash;6</b>. Friends in your multiplayer room see it too.</div>
 </div>
 
@@ -373,7 +375,7 @@
 <script type="module">
 import * as THREE from "three";
 import * as CANNON from "cannon-es";
-import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { PoseLandmarker, FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
 // ---------------------------------------------------------------------------
 // DOM
@@ -1165,7 +1167,7 @@ loadMap(savedMap, false);   // deferred from above: needs setClub()
 const HEAD_R = 0.13;
 const LOOK_KEY = "bodyPlaygroundLook";
 
-const DEFAULT_LOOK = { hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 90 };
+const DEFAULT_LOOK = { hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100 };
 const look = { ...DEFAULT_LOOK };
 
 const HAT_KINDS = [
@@ -1282,7 +1284,7 @@ function applyLook() {
   }
   rebuildHat();
   syncPanel();
-  try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch (e) { /* private mode */ }
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify({ ...look, solid: true })); } catch (e) { /* private mode */ }
   netSend({ t: "look", look: lookForNet() });   // friends see your new hat too
 }
 
@@ -1292,6 +1294,9 @@ function loadLook() {
     for (const k of Object.keys(DEFAULT_LOOK)) {
       if (saved[k] !== undefined) look[k] = saved[k];
     }
+    // 90 was the old default, and it got saved for everyone on their first
+    // visit: move that to the new solid default once. Any other choice stays.
+    if (!saved.solid && look.opacity === 90) look.opacity = 100;
   } catch (e) { /* ignore malformed */ }
 }
 
@@ -1369,7 +1374,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "f" || e.key === "F") toggleFacecam();
   else if (e.key === "p" || e.key === "P") toggleSidePanel("paint-panel");
   else if (e.key === "e" || e.key === "E") cycleExpression(e.shiftKey ? -1 : 1);
-  else if (e.shiftKey && /^Digit[1-6]$/.test(e.code)) setExpression(+e.code.slice(5) - 1);
+  else if (e.shiftKey && /^Digit[1-6]$/.test(e.code)) manualExpression(+e.code.slice(5) - 1);
   else if (e.key === "t" || e.key === "T") setTalk(!voice.on);
   else if (/^[1-8]$/.test(e.key)) spawnItem(ITEMS[+e.key - 1].id);
   else if (e.key === "Escape") { setPanelOpen(false); closeSidePanels(); if (cleanView) setCleanView(false); }
@@ -1434,6 +1439,29 @@ const YAXIS = new THREE.Vector3(0, 1, 0);
 const _mid = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _face = new THREE.Vector3();
+// Head orientation from the face itself — ears give left/right, nose gives
+// forward — so the avatar turns, nods and tilts its head with yours instead
+// of only turning with your shoulders. That's what a facecam shows.
+const HEAD_NEUTRAL_PITCH = 0.17;   // rad: the nose sits a bit below the ears at rest
+const _hX = new THREE.Vector3(), _hY = new THREE.Vector3(), _hZ = new THREE.Vector3();
+const _hM = new THREE.Matrix4(), _hQ = new THREE.Quaternion(), _hPitch = new THREE.Quaternion();
+function headQuat(lm, out) {
+  _hX.subVectors(lm[L.L_EAR], lm[L.R_EAR]);
+  const earMidX = (lm[L.L_EAR].x + lm[L.R_EAR].x) / 2, earMidY = (lm[L.L_EAR].y + lm[L.R_EAR].y) / 2,
+        earMidZ = (lm[L.L_EAR].z + lm[L.R_EAR].z) / 2;
+  _hZ.set(lm[L.NOSE].x - earMidX, lm[L.NOSE].y - earMidY, lm[L.NOSE].z - earMidZ);
+  if (_hX.lengthSq() < 1e-6 || _hZ.lengthSq() < 1e-6) return null;
+  _hX.normalize();
+  _hZ.addScaledVector(_hX, -_hZ.dot(_hX));
+  if (_hZ.lengthSq() < 1e-6) return null;
+  _hZ.normalize();
+  if (_hZ.z < -0.2) return null;   // facing away: the face landmarks are guesses
+  _hY.crossVectors(_hZ, _hX);
+  _hM.makeBasis(_hX, _hY, _hZ);
+  out.setFromRotationMatrix(_hM);
+  _hPitch.setFromAxisAngle(_hX.set(1, 0, 0), -HEAD_NEUTRAL_PITCH);
+  return out.multiply(_hPitch);
+}
 const _quat = new THREE.Quaternion();
 
 let smoothed = null;
@@ -1535,8 +1563,11 @@ function updateAvatarFromLandmarks(lm, dt, updateVel) {
     if (_face.z < 0) _face.negate();
     headYaw = Math.atan2(_face.x, _face.z);
   }
-  if (hatGroup) hatGroup.rotation.y = headYaw;
-  if (localFace) localFace.group.rotation.y = headYaw;
+  // The head itself turns now; face and hat ride on it.
+  if (!headQuat(lm, _hQ)) _hQ.setFromAxisAngle(YAXIS, headYaw);
+  headMesh.quaternion.slerp(_hQ, updateVel ? kOf(dt, 0.06) : 1);
+  if (hatGroup) hatGroup.rotation.y = 0;
+  if (localFace) localFace.group.rotation.y = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1670,6 +1701,9 @@ function updateWalk(norm, world, aspect) {
     walkBtn.classList.toggle("pinching", pinching);
   }
   if (!pinching || !norm || !world) return;
+  // Hips out of frame (leaning in close): your size in frame says nothing
+  // about where you stand, so hold position rather than lurch forward.
+  if (Math.min(norm[L.L_HIP].visibility ?? 1, norm[L.R_HIP].visibility ?? 1) < VIS_LOW) { walkRef = null; walkBase = { x: walkX, z: walkZ }; return; }
 
   const ls = norm[L.L_SHOULDER], rs = norm[L.R_SHOULDER];
   const lh = norm[L.L_HIP], rh = norm[L.R_HIP];
@@ -1727,7 +1761,8 @@ let jumpRise = 0;           // consecutive rising frames
 let jumpRearm = true;       // cleared at flight end until back near baseline
 
 function updateJump(norm, world, aspect) {
-  if (!jumpsEnabled || !norm || !world) {
+  if (!jumpsEnabled || !norm || !world ||
+      Math.min(norm[L.L_HIP].visibility ?? 1, norm[L.R_HIP].visibility ?? 1) < VIS_LOW) {
     jumpLift = 0; jumpRef = null; jumpAir = 0;
     jumpPrevScale = 0; jumpDistRate = 0;
     return;
@@ -2045,6 +2080,33 @@ function fixLegCopy(pts, vis, norm, dt) {
   legCopyFixes++;
 }
 
+// Close to the camera — a facecam, or sitting at a desk — your hips are out of
+// frame and the model guesses them. Everything is measured from the hips, so
+// a wandering guess tipped the whole torso. Unseen hips go straight below
+// your shoulders at your real torso length, learned while they were in view.
+const torsoLen = { m: 0.5, seen: false };
+const _shMid = new THREE.Vector3(), _hipMid = new THREE.Vector3(), _hipFix = new THREE.Vector3();
+const LEG_POINTS = [L.L_HIP, L.R_HIP, L.L_KNEE, L.R_KNEE, L.L_ANKLE, L.R_ANKLE, L.L_HEEL, L.R_HEEL, L.L_FOOT, L.R_FOOT];
+let hipsAnchored = 0;   // share of the hips placed, not seen, last frame
+function anchorUnseenHips(pts, vis, dt) {
+  _shMid.addVectors(pts[L.L_SHOULDER], pts[L.R_SHOULDER]).multiplyScalar(0.5);
+  _hipMid.addVectors(pts[L.L_HIP], pts[L.R_HIP]).multiplyScalar(0.5);
+  const hipVis = Math.min(vis[L.L_HIP], vis[L.R_HIP]);
+  const shVis = Math.min(vis[L.L_SHOULDER], vis[L.R_SHOULDER]);
+  if (hipVis >= VIS_HIGH && shVis >= VIS_HIGH) {
+    const len = _shMid.distanceTo(_hipMid);
+    if (len > 0.3 && len < 0.75) {
+      torsoLen.m = torsoLen.seen ? torsoLen.m + (len - torsoLen.m) * kOf(dt, 1) : len;
+      torsoLen.seen = true;
+    }
+  }
+  const w = clampTo((VIS_HIGH - hipVis) / (VIS_HIGH - VIS_LOW), 0, 1);   // 1 = hips unseen
+  hipsAnchored = w;
+  if (w <= 0 || shVis < VIS_LOW) return;
+  _hipFix.set(_shMid.x, _shMid.y - torsoLen.m, _shMid.z).sub(_hipMid).multiplyScalar(w);
+  for (const i of LEG_POINTS) pts[i].add(_hipFix);
+}
+
 // Reach boost for a limb, measured from its own root.
 function scaleReach(pts, root, chain) {
   const rz = pts[root].z;
@@ -2086,6 +2148,7 @@ function landmarksToLocalSpace(worldLandmarks, vis, dt, norm) {
   scaleReach(pts, L.R_SHOULDER, ARM_CHAIN_R);
   scaleReach(pts, L.L_HIP, LEG_CHAIN_L);
   scaleReach(pts, L.R_HIP, LEG_CHAIN_R);
+  anchorUnseenHips(pts, vis, dt);   // close to the camera: hips are out of frame
   fixLegCopy(pts, vis, norm, dt);   // before the floor logic below can be fooled by it
 
   const target = groundReference(pts, vis);
@@ -2352,12 +2415,15 @@ function detectFrame(nowMs) {
     // settle into a natural stance, and feet resting on the floor get locked
     // there so they stop sliding about.
     restUnseenLegs(vis, poseDt);
+    restUnseenArms(vis, poseDt);
     plantFeet(poseDt);
 
     const legsSeen = vis[L.L_ANKLE] >= VIS_MIN || vis[L.R_ANKLE] >= VIS_MIN;
     const base = legsSeen
       ? "Tracking your body — swing or kick at the pins!"
-      : "Upper body only — step back to get your legs in frame.";
+      : streamCam === "face" || streamCam === "close"
+        ? "Facecam — tracking your head and shoulders."
+        : "Upper body only — step back to get your legs in frame.";
     statusEl.textContent = walkMode === "free" ? `${base}  |  walking with you` : base;
     return true;
   }
@@ -2433,6 +2499,43 @@ function restUnseenLegs(vis, dt) {
     blendJoint(smoothed[g.ankle], hip.x, footY, hip.z, w);
     blendJoint(smoothed[g.heel], hip.x - fx * 0.05, footY - 0.05, hip.z - fz * 0.05, w);
     blendJoint(smoothed[g.foot], hip.x + fx * 0.15, footY - 0.055, hip.z + fz * 0.15, w);
+  }
+}
+
+// Close to the camera your hands are often out of frame, and the model
+// invents arm positions — they froze wherever the guess was. Unseen arms hang
+// relaxed at your sides; seen ones track as normal, blending in between.
+const ARM_SIDES = [
+  { sh: L.L_SHOULDER, el: L.L_ELBOW, wr: L.L_WRIST, hand: [L.L_INDEX, L.L_THUMB, L.L_PINKY], up: "lUpper", fore: "lFore" },
+  { sh: L.R_SHOULDER, el: L.R_ELBOW, wr: L.R_WRIST, hand: [L.R_INDEX, L.R_THUMB, L.R_PINKY], up: "rUpper", fore: "rFore" },
+];
+const armShow = [1, 1];
+// Far lower than the legs' thresholds, and slow to give up on an arm: a fast
+// swing blurs and drops visibility for a moment, and that must never sag
+// your swing toward the rest pose. Out of frame reads near zero for longer.
+const ARM_SEEN_LO = 0.12, ARM_SEEN_HI = 0.3;
+const ARM_REST_TAU = 0.6, ARM_BACK_TAU = 0.1;
+function restUnseenArms(vis, dt) {
+  const fx = Math.sin(headYaw), fz = Math.cos(headYaw);
+  const midX = (smoothed[L.L_SHOULDER].x + smoothed[L.R_SHOULDER].x) / 2;
+  const midZ = (smoothed[L.L_SHOULDER].z + smoothed[L.R_SHOULDER].z) / 2;
+  for (let s = 0; s < 2; s++) {
+    const g = ARM_SIDES[s];
+    const seen = Math.min(vis[g.el], vis[g.wr]);
+    const target = clampTo((seen - ARM_SEEN_LO) / (ARM_SEEN_HI - ARM_SEEN_LO), 0, 1);
+    armShow[s] += kOf(dt, target > armShow[s] ? ARM_BACK_TAU : ARM_REST_TAU) * (target - armShow[s]);
+    const w = armShow[s];
+    if (w > 0.995) continue;
+    const sh = smoothed[g.sh];
+    const up = boneLengths[g.up] || 0.28, fore = boneLengths[g.fore] || 0.26;
+    let ox = sh.x - midX, oz = sh.z - midZ;   // outward, away from your middle
+    const ol = Math.hypot(ox, oz) || 1;
+    ox /= ol; oz /= ol;
+    const ex = sh.x + ox * 0.04, ey = sh.y - up, ez = sh.z + oz * 0.04;
+    const wx = ex + ox * 0.02 + fx * 0.07, wy = ey - fore * 0.98, wz = ez + oz * 0.02 + fz * 0.07;
+    blendJoint(smoothed[g.el], ex, ey, ez, w);
+    blendJoint(smoothed[g.wr], wx, wy, wz, w);
+    for (const i of g.hand) blendJoint(smoothed[i], wx + fx * 0.05, wy - 0.06, wz + fz * 0.05, w);
   }
 }
 
@@ -3263,7 +3366,7 @@ function toggleSidePanel(id) {
   if (open) el.classList.add("open");
   document.body.classList.toggle("placing", open && id === "insert-panel");
   if (open && id === "voice-panel") syncVoiceUI();
-  if (open && id === "paint-panel") drawPaintGuide();
+  if (open && id === "paint-panel") { drawPaintGuide(); syncAutoUI(); }
 }
 for (const b of document.querySelectorAll(".sp-close")) b.addEventListener("click", closeSidePanels);
 document.getElementById("insert-btn").addEventListener("click", () => toggleSidePanel("insert-panel"));
@@ -3367,7 +3470,15 @@ function setExpression(i, persist = true) {
   return load;
 }
 
+// Picking a face yourself beats the camera for a few seconds.
+const AUTO_PAUSE_MS = 5000;
+function manualExpression(i) {
+  auto.manualUntil = performance.now() + AUTO_PAUSE_MS;
+  setExpression(i);
+}
+
 function cycleExpression(dir) {
+  auto.manualUntil = performance.now() + AUTO_PAUSE_MS;
   const ready = EXPRESSIONS.map((_, i) => i).filter((i) => i === 0 || faceSlots[i].data || faceSlots[i].plain);
   if (ready.length < 2) { showToast("Draw more faces in Face paint (P), then E switches between them"); return; }
   const at = ready.indexOf(faceActive);
@@ -3410,7 +3521,7 @@ EXPRESSIONS.forEach((name, i) => {
   const b = document.createElement("button");
   b.textContent = name;
   b.title = `Shift+${i + 1}`;
-  b.addEventListener("click", () => setExpression(i));
+  b.addEventListener("click", () => manualExpression(i));
   fpFaces.appendChild(b);
 });
 fpPlain.addEventListener("change", () => {
@@ -3472,6 +3583,118 @@ try {
   }
 } catch (e) { /* private mode or damaged save */ }
 setExpression(faceActive, false);
+
+// ---------------------------------------------------------------------------
+// Auto faces: a face model reads your expression from the webcam and puts on
+// the drawing that matches. It only loads once it's switched on AND you've
+// drawn a face besides Normal, and runs ~10 times a second so the body
+// tracking keeps its speed. A new expression has to hold for a moment before
+// the face changes, so blinks and talking don't make it flicker.
+const AUTO_KEY = "bodyPlaygroundAutoFaces";
+const EXPR_ON = 0.42;     // score an expression needs to count
+const EXPR_HOLD = 0.3;    // s it has to last before the face switches
+const FACE_EVERY_MS = 100;
+const auto = { on: true, lm: null, loading: false, failed: false, lastMs: 0, cand: 0, candT: 0, manualUntil: 0, scores: null, statusT: 0 };
+try { auto.on = localStorage.getItem(AUTO_KEY) !== "0"; } catch (e) { /* private mode */ }
+
+const faceReady = (i) => i === 0 || !!faceSlots[i].data || faceSlots[i].plain || (i === faceActive && !paintIsEmpty(myPaint));
+
+// Blendshape scores (0-1 each) to one score per expression slot.
+function expressionScores(bs) {
+  const g = (n) => bs[n] || 0, avg = (a, b) => (g(a) + g(b)) / 2;
+  const smile = avg("mouthSmileLeft", "mouthSmileRight");
+  const frown = avg("mouthFrownLeft", "mouthFrownRight");
+  const browDown = avg("browDownLeft", "browDownRight");
+  const browUp = (g("browInnerUp") + avg("browOuterUpLeft", "browOuterUpRight")) / 2;
+  const jaw = g("jawOpen");
+  const wide = avg("eyeWideLeft", "eyeWideRight");
+  const wink = Math.abs(g("eyeBlinkLeft") - g("eyeBlinkRight"));
+  return [
+    0,                                                                   // Normal
+    smile * 1.1,                                                         // Happy
+    Math.max(frown * 1.6, g("browInnerUp") * 0.9) * (1 - smile) * (1 - jaw * 0.5),  // Sad
+    browDown * 1.3 * (1 - smile),                                        // Angry
+    Math.min(jaw * 1.4, Math.max(browUp, wide) * 1.6),                   // Wow: mouth AND eyes/brows open
+    Math.max(g("mouthPucker"), g("cheekPuff"), wink > 0.5 ? wink : 0),   // Silly: pout, puffed cheeks, wink
+  ];
+}
+
+// The strongest expression you've drawn a face for; Normal if none is clear.
+function pickExpression(scores) {
+  let best = 0, bestScore = EXPR_ON;
+  for (let i = 1; i < scores.length; i++) if (faceReady(i) && scores[i] > bestScore) { best = i; bestScore = scores[i]; }
+  return best;
+}
+
+function autoFaceStep(pick, dt) {
+  if (pick !== auto.cand) { auto.cand = pick; auto.candT = 0; }
+  auto.candT += dt;
+  if (auto.candT >= EXPR_HOLD && pick !== faceActive) setExpression(pick);
+}
+
+async function ensureFaceModel() {
+  if (auto.lm || auto.loading || auto.failed) return auto.lm;
+  auto.loading = true;
+  try {
+    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    auto.lm = await FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+        delegate: "GPU",
+      },
+      runningMode: "VIDEO",
+      numFaces: 1,
+      outputFaceBlendshapes: true,
+    });
+  } catch (e) {
+    auto.failed = true;
+    console.warn("Expression tracking unavailable:", e);
+  }
+  auto.loading = false;
+  syncAutoUI();
+  return auto.lm;
+}
+
+function tickAutoFaces(now) {
+  if (!auto.on || !poseLandmarker || video.readyState < 2) return;
+  if (!EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) return;   // nothing to switch to
+  if (!auto.lm) { ensureFaceModel(); return; }
+  if (now - auto.lastMs < FACE_EVERY_MS) return;
+  const dt = auto.lastMs ? Math.min((now - auto.lastMs) / 1000, 0.5) : FACE_EVERY_MS / 1000;
+  auto.lastMs = now;
+  if (now < auto.manualUntil) return;
+  let r;
+  try { r = auto.lm.detectForVideo(video, now); } catch (e) { return; }
+  const cats = r && r.faceBlendshapes && r.faceBlendshapes[0] && r.faceBlendshapes[0].categories;
+  if (!cats) { auto.scores = null; return; }   // no face in view: keep the one you have on
+  const bs = {};
+  for (const c of cats) bs[c.categoryName] = c.score;
+  auto.scores = expressionScores(bs);
+  autoFaceStep(pickExpression(auto.scores), dt);
+  auto.statusT += dt;
+  if (auto.statusT > 0.25) { auto.statusT = 0; syncAutoUI(); }
+}
+
+const fpAuto = document.getElementById("fp-auto");
+const fpAutoStatus = document.getElementById("fp-auto-status");
+function syncAutoUI() {
+  fpAuto.checked = auto.on;
+  let text = "";
+  if (auto.on) {
+    if (auto.failed) text = "Couldn't load expression tracking (needs internet).";
+    else if (!EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) text = "Draw a Happy, Sad… face and it'll switch to it when you make that face.";
+    else if (auto.loading || !auto.lm) text = "Loading expression tracking…";
+    else if (!auto.scores) text = "Looking for your face…";
+    else text = `Reading: ${EXPRESSIONS[pickExpression(auto.scores)]}`;
+  }
+  fpAutoStatus.textContent = text;
+}
+fpAuto.addEventListener("change", () => {
+  auto.on = fpAuto.checked;
+  try { localStorage.setItem(AUTO_KEY, auto.on ? "1" : "0"); } catch (e) { /* private mode */ }
+  syncAutoUI();
+});
+syncAutoUI();
 
 // ---------------------------------------------------------------------------
 // Playing together — rooms, voice chat, and each other's avatars
@@ -3846,8 +4069,10 @@ function poseRig(rig, lm) {
     _face.cross(YAXIS);
     if (_face.z < 0) _face.negate();
     const yaw = Math.atan2(_face.x, _face.z);
-    rig.face.group.rotation.y = yaw;
-    if (rig.hat) rig.hat.rotation.y = yaw;
+    if (!headQuat(lm, _hQ)) _hQ.setFromAxisAngle(YAXIS, yaw);
+    rig.head.quaternion.copy(_hQ);
+    rig.face.group.rotation.y = 0;
+    if (rig.hat) rig.hat.rotation.y = 0;
   }
   rig.tag.position.set(rig.head.position.x, rig.head.position.y + 0.42, rig.head.position.z);
 }
@@ -4019,6 +4244,7 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 1 / 30);
 
   const posedThisFrame = detectFrame(performance.now());
+  tickAutoFaces(performance.now());
 
   // Only on frames with a fresh pose: re-snapping the kinematic bodies to the
   // same stale positions at render rate made them oscillate around their
@@ -4182,6 +4408,9 @@ window.__test = (() => {
       resetFeet();
       resetLegCopy();
       legShow[0] = legShow[1] = 1;
+      armShow[0] = armShow[1] = 1;
+      torsoLen.seen = false; torsoLen.m = 0.5;
+      headMesh.quaternion.identity();
       return report();
     },
   };
@@ -4314,6 +4543,87 @@ async function selftestV24() {
   if (sq.hip > 0.75) throw new Error(`squat didn't lower the body (hips at ${sq.hip} m)`);
   if (sq.left > 0.2 || sq.right > 0.2) throw new Error(`squat lifted the feet (${sq.left} / ${sq.right} m)`);
   out.legCopy.squat = { hip: sq.hip, feet: [sq.left, sq.right] };
+  // 4b. Close to the camera (facecam). Head turns and nods follow your face;
+  //     with hips and arms out of frame and their guesses wobbling, the torso
+  //     stays upright and the arms hang; a motion-blurred swing doesn't sag.
+  const HEADPTS = [L.NOSE, L.L_EYE, L.R_EYE, L.L_EAR, L.R_EAR];
+  const turnHead = (yawDeg, pitchDeg) => (w) => {
+    const cx = (w[L.L_EAR].x + w[L.R_EAR].x) / 2, cy = (w[L.L_EAR].y + w[L.R_EAR].y) / 2, cz = (w[L.L_EAR].z + w[L.R_EAR].z) / 2;
+    const ya = yawDeg * Math.PI / 180, pa = pitchDeg * Math.PI / 180;
+    for (const i of HEADPTS) {
+      let x = w[i].x - cx, y = w[i].y - cy, z = w[i].z - cz;
+      [x, z] = [x * Math.cos(ya) + z * Math.sin(ya), -x * Math.sin(ya) + z * Math.cos(ya)];
+      [y, z] = [y * Math.cos(pa) - z * Math.sin(pa), y * Math.sin(pa) + z * Math.cos(pa)];
+      w[i].x = cx + x; w[i].y = cy + y; w[i].z = cz + z;
+    }
+  };
+  const headAngles = () => {
+    const f = new THREE.Vector3(0, 0, 1).applyQuaternion(headMesh.quaternion);
+    return { yaw: Math.atan2(f.x, f.z) * 180 / Math.PI, pitch: Math.asin(clampTo(f.y, -1, 1)) * 180 / Math.PI };
+  };
+  T.reset(); T.step(30, 0);
+  const headRest = headAngles();
+  if (Math.abs(headRest.yaw) > 6 || Math.abs(headRest.pitch) > 8) throw new Error(`head not straight at rest (yaw ${headRest.yaw.toFixed(1)}, pitch ${headRest.pitch.toFixed(1)})`);
+  T.step(20, 0, turnHead(35, 0));
+  const headTurned = headAngles();
+  T.step(20, 0, turnHead(0, 25));
+  const headNodded = headAngles();
+  if (Math.abs(headTurned.yaw) < 28) throw new Error(`head turn of 35° showed as ${headTurned.yaw.toFixed(1)}°`);
+  if (Math.abs(headNodded.pitch - headRest.pitch) < 18) throw new Error(`head nod of 25° showed as ${(headNodded.pitch - headRest.pitch).toFixed(1)}°`);
+
+  const UNSEEN = [L.L_HIP, L.R_HIP, L.L_KNEE, L.R_KNEE, L.L_ANKLE, L.R_ANKLE, L.L_HEEL, L.R_HEEL, L.L_FOOT, L.R_FOOT,
+    L.L_ELBOW, L.R_ELBOW, L.L_WRIST, L.R_WRIST, L.L_INDEX, L.R_INDEX, L.L_THUMB, L.R_THUMB, L.L_PINKY, L.R_PINKY];
+  const HIPSET = new Set([L.L_HIP, L.R_HIP, L.L_KNEE, L.R_KNEE, L.L_ANKLE, L.R_ANKLE, L.L_HEEL, L.R_HEEL, L.L_FOOT, L.R_FOOT]);
+  let lastVis = null, maxTilt = 0;
+  const closeUp = (i) => (w, _, vis) => {
+    // The hip guess wanders, and everything is measured from the hips.
+    const dx = 0.12 * Math.sin(i * 1.7) * Math.cos(i * 0.6), dz = 0.12 * Math.sin(i * 2.3 + 1);
+    for (let j = 0; j < w.length; j++) if (!HIPSET.has(j)) { w[j].x += dx; w[j].z += dz; }
+    for (const j of UNSEEN) vis[j] = 0.05;
+    lastVis = vis;
+  };
+  T.reset(); T.step(60, 0);   // learn your torso while you're in full view
+  for (let i = 0; i < 60; i++) {
+    T.step(1, 0, closeUp(i));
+    restUnseenArms(lastVis, 1 / 30);
+    if (i > 15) {
+      const sh = smoothed[L.L_SHOULDER].clone().add(smoothed[L.R_SHOULDER]).multiplyScalar(0.5);
+      const hp = smoothed[L.L_HIP].clone().add(smoothed[L.R_HIP]).multiplyScalar(0.5);
+      const d = sh.sub(hp);
+      maxTilt = Math.max(maxTilt, Math.acos(clampTo(d.y / d.length(), -1, 1)) * 180 / Math.PI);
+    }
+  }
+  if (maxTilt > 6) throw new Error(`torso tipped ${maxTilt.toFixed(1)}° with the hips out of frame`);
+  const hang = Math.min(smoothed[L.L_SHOULDER].y - smoothed[L.L_WRIST].y, smoothed[L.R_SHOULDER].y - smoothed[L.R_WRIST].y);
+  if (hang < 0.4) throw new Error(`unseen arms didn't hang (wrists only ${hang.toFixed(2)} m below the shoulders)`);
+  // A swing blurs the wrists for a few frames: the arm must stay tracked.
+  armShow[0] = armShow[1] = 1;
+  const blurVis = new Array(33).fill(0.95);
+  blurVis[L.L_WRIST] = blurVis[L.R_WRIST] = 0.2;
+  for (let i = 0; i < 6; i++) restUnseenArms(blurVis, 1 / 30);
+  if (Math.min(armShow[0], armShow[1]) < 0.75) throw new Error(`a blurred swing sagged toward rest (${Math.min(...armShow).toFixed(2)})`);
+  armShow[0] = armShow[1] = 1;
+  out.closeUp = { headTurnDeg: +Math.abs(headTurned.yaw).toFixed(1), nodDeg: +(headNodded.pitch - headRest.pitch).toFixed(1),
+                  torsoTiltDeg: +maxTilt.toFixed(1), armsHangM: +hang.toFixed(2) };
+
+  // Default solidity is 100, and the old saved default (90) moves up once.
+  if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
+  const savedLook = { ...look };
+  let rawLook = null;
+  try { rawLook = localStorage.getItem(LOOK_KEY); } catch (e) { /* private mode */ }
+  try {
+    localStorage.setItem(LOOK_KEY, JSON.stringify({ ...DEFAULT_LOOK, opacity: 90 }));
+    loadLook();
+    const migrated = look.opacity;
+    localStorage.setItem(LOOK_KEY, JSON.stringify({ ...DEFAULT_LOOK, opacity: 90, solid: true }));
+    loadLook();
+    const kept = look.opacity;
+    if (migrated !== 100 || kept !== 90) throw new Error(`solidity migration wrong (old default → ${migrated}, chosen 90 → ${kept})`);
+  } finally {
+    Object.assign(look, savedLook);
+    try { if (rawLook === null) localStorage.removeItem(LOOK_KEY); else localStorage.setItem(LOOK_KEY, rawLook); } catch (e) { /* private mode */ }
+  }
+
   T.reset(); T.step(40, 0);
 
   // 5. Insert: every palette item, a sign and a picture; something aimed right
@@ -4425,6 +4735,26 @@ async function selftestV24() {
   await fake.paintLoad;
   if (fake.rig.face.eyes[0].visible) throw new Error("a friend's plain face still shows the normal eyes");
   out.expressions = { slots: EXPRESSIONS.length, switched: true };
+
+  // Auto faces: frowning puts on Sad (drawn), smiling with no Happy drawn
+  // stays Normal, and a short flicker of anger doesn't switch.
+  faceSlots[3] = { data: faceSlots[2].data, plain: false };   // Angry drawn too
+  await setExpression(0, false);
+  auto.cand = 0; auto.candT = 0;
+  const sadFace = { mouthFrownLeft: 0.5, mouthFrownRight: 0.5, browInnerUp: 0.6 };
+  for (let i = 0; i < 4; i++) autoFaceStep(pickExpression(expressionScores(sadFace)), 0.1);
+  if (faceActive !== 2) throw new Error(`a frown didn't put on the Sad face (got ${EXPRESSIONS[faceActive]})`);
+  const happyFace = { mouthSmileLeft: 0.8, mouthSmileRight: 0.8 };
+  for (let i = 0; i < 4; i++) autoFaceStep(pickExpression(expressionScores(happyFace)), 0.1);
+  if (faceActive !== 0) throw new Error(`smiling with no Happy face drawn should go back to Normal (got ${EXPRESSIONS[faceActive]})`);
+  autoFaceStep(pickExpression(expressionScores({ browDownLeft: 0.8, browDownRight: 0.8 })), 0.1);
+  for (let i = 0; i < 3; i++) autoFaceStep(pickExpression(expressionScores({})), 0.1);
+  if (faceActive !== 0) throw new Error("a split-second scowl switched the face");
+  const talking = { jawOpen: 0.6 };
+  if (pickExpression(expressionScores(talking)) !== 0) throw new Error("just talking read as an expression");
+  const modelOk = !!(await Promise.race([ensureFaceModel(), new Promise((r) => setTimeout(() => r(null), 20000))]));
+  out.autoFaces = { sad: true, flickerIgnored: true, faceModelLoaded: modelOk };
+  auto.cand = 0; auto.candT = 0; auto.scores = null;
   savedSlots.forEach((f, i) => Object.assign(faceSlots[i], f));
   faceActive = savedActive;
   await setExpression(savedActive, false);
