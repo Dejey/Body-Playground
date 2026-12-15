@@ -48,14 +48,22 @@
   #stop-btn, #jump-btn { font-size: 12px; padding: 8px 14px; }
   #jump-btn.on { background: #39d98a; color: #0c2418; }
   #walk-btn.pinching { background: #39d98a; color: #0c2418; }
-  #insert-btn, #voice-btn, #stream-btn, #face-btn, #fp-btn, #hide-btn, #paint-btn {
+  #insert-btn, #voice-btn, #stream-btn, #face-btn, #fp-btn, #edit-btn, #hide-btn, #paint-btn {
     pointer-events: auto; cursor: pointer;
     background: #3a4362; color: white; border: none; border-radius: 8px;
     padding: 10px 16px; font-size: 14px; font-weight: 600;
     box-shadow: 0 2px 10px rgba(0,0,0,.35);
   }
-  #insert-btn:hover, #voice-btn:hover, #stream-btn:hover, #face-btn:hover, #fp-btn:hover, #hide-btn:hover, #paint-btn:hover { background: #4b5680; }
-  #face-btn.on, #fp-btn.on { background: #39d98a; color: #0c2418; }
+  #insert-btn:hover, #voice-btn:hover, #stream-btn:hover, #face-btn:hover, #fp-btn:hover, #edit-btn:hover, #hide-btn:hover, #paint-btn:hover { background: #4b5680; }
+  #face-btn.on, #fp-btn.on, #edit-btn.on { background: #39d98a; color: #0c2418; }
+  #edit-bar {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 20; display: none;
+    padding: 8px 14px; border-radius: 10px; font: 600 13px system-ui, sans-serif; color: #0c2418;
+    background: #39d98a; box-shadow: 0 4px 16px rgba(0,0,0,.4); pointer-events: none; white-space: nowrap;
+  }
+  body.editing #edit-bar { display: block; }
+  body.editing #game-canvas { cursor: grab; }
+  body.editing.dragging #game-canvas { cursor: grabbing; }
   #voice-btn.live { background: #39d98a; color: #0c2418; }
 
   #cam-wrap {
@@ -265,6 +273,7 @@
     <button id="face-btn">Facecam (F)</button>
     <button id="fp-btn" title="Pinch your fingers to look around">First person (G)</button>
     <button id="paint-btn">Face paint (P)</button>
+    <button id="edit-btn" title="Move, lift, turn and delete things">Edit (B)</button>
     <button id="hide-btn" title="H or Esc brings it back">Hide UI (H)</button>
     <button id="walk-btn">Walk: Free (W)</button>
     <button id="jump-btn">Jumps: Off</button>
@@ -273,6 +282,7 @@
 </div>
 
 <div id="map-toast"></div>
+<div id="edit-bar">Edit mode &mdash; drag to move &middot; scroll to lift &middot; R turn &middot; Del delete &middot; B done</div>
 
 <div id="custom-panel">
   <div class="cp-head"><span>Avatar</span><button id="cp-close" title="Close (K)">&#10005;</button></div>
@@ -807,8 +817,9 @@ function disposeEntry(e) {
   });
 }
 
-var couchReady = false;   // the couch code further down sets this
+var couchReady = false, editReady = false;   // the couch code further down sets this
 function clearObjects() {
+  if (editReady && edit.sel) editSelect(null);
   if (couchReady) couch.entry = null;
   for (const p of pins) disposeEntry(p);
   pins.length = 0;
@@ -1395,6 +1406,8 @@ window.addEventListener("keydown", (e) => {
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")) { e.preventDefault(); undoInsert(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
+  if (editMode && editKey(e)) return;
+  if (e.key === "b" || e.key === "B") { setEditMode(!editMode); return; }
   if (e.key === "k" || e.key === "K") setPanelOpen(!panelEl.classList.contains("open"));
   else if (e.key === "m" || e.key === "M") loadMap(currentMap + (e.shiftKey ? -1 : 1));
   else if (e.key === "w" || e.key === "W") toggleWalk();
@@ -1410,7 +1423,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.shiftKey && /^Digit[1-6]$/.test(e.code)) manualExpression(+e.code.slice(5) - 1);
   else if (e.key === "t" || e.key === "T") setTalk(!voice.on);
   else if (/^[1-8]$/.test(e.key)) spawnItem(ITEMS[+e.key - 1].id);
-  else if (e.key === "Escape") { setPanelOpen(false); closeSidePanels(); if (cleanView) setCleanView(false); }
+  else if (e.key === "Escape") { setEditMode(false); setPanelOpen(false); closeSidePanels(); if (cleanView) setCleanView(false); }
 });
 
 const walkBtn = document.getElementById("walk-btn");
@@ -3723,20 +3736,123 @@ document.getElementById("ins-undo").addEventListener("click", undoInsert);
 // Click the floor to drop another of whatever you picked last.
 const raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
-const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const _hit = new THREE.Vector3();
-gameCanvas.addEventListener("pointerdown", (e) => {
-  if (e.button !== 0 || cleanView || !insertPanel.classList.contains("open")) return;
+function pointerRay(e) {
   const r = gameCanvas.getBoundingClientRect();
   _ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   if (streamCam === "first") _ndc.x = -_ndc.x;   // the picture is mirrored in first person
   raycaster.setFromCamera(_ndc, camera);
+}
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _hit = new THREE.Vector3();
+gameCanvas.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || cleanView || editMode || !insertPanel.classList.contains("open")) return;
+  pointerRay(e);
   if (raycaster.ray.intersectPlane(floorPlane, _hit)) spawnItem(lastPick.kind, { x: _hit.x, z: _hit.z }, lastPick.extra);
 });
 
 loadPics();
 renderThumbs();
 syncInsertUI();
+
+// ---------------------------------------------------------------------------
+// Edit mode (B): everything freezes; drag things around the floor, scroll to
+// lift, R / Shift+R to turn, Delete to remove. Leaving lets physics run again.
+// ---------------------------------------------------------------------------
+let editMode = false;
+const edit = { sel: null, box: null, drag: false, plane: new THREE.Plane(), off: new THREE.Vector3() };
+const _eq = new CANNON.Quaternion();
+editReady = true;
+function setEditMode(on) {
+  if (editMode === on) return;
+  editMode = on;
+  document.body.classList.toggle("editing", on);
+  document.getElementById("edit-btn").classList.toggle("on", on);
+  if (!on) { editSelect(null); endDrag(); }
+  for (const e of [...pins, ...props]) {   // wake everything so it settles from where you left it
+    e.body.velocity.set(0, 0, 0);
+    e.body.angularVelocity.set(0, 0, 0);
+    e.body.wakeUp && e.body.wakeUp();
+  }
+  if (on) showToast("Edit mode: drag things to move them");
+}
+document.getElementById("edit-btn").addEventListener("click", (e) => { e.currentTarget.blur(); setEditMode(!editMode); });
+
+function editSelect(entry) {
+  edit.sel = entry;
+  if (edit.box) { scene.remove(edit.box); edit.box.geometry.dispose(); edit.box = null; }
+  if (entry) { edit.box = new THREE.BoxHelper(entry.mesh, 0x39d98a); scene.add(edit.box); }
+}
+function entryAt(e) {
+  pointerRay(e);
+  const all = [...pins, ...props];
+  const hits = raycaster.intersectObjects(all.map((x) => x.mesh), true);
+  for (const h of hits) {
+    for (let o = h.object; o; o = o.parent) {
+      const found = all.find((x) => x.mesh === o);
+      if (found) return { entry: found, point: h.point };
+    }
+  }
+  return null;
+}
+function moveEntry(entry, x, y, z) {
+  entry.body.position.set(x, y, z);
+  entry.body.velocity.set(0, 0, 0);
+  entry.body.angularVelocity.set(0, 0, 0);
+  entry.mesh.position.copy(entry.body.position);
+  if (entry.couch) { couch.at = { x: +x.toFixed(3), z: +z.toFixed(3) }; saveCouch(); }
+}
+function endDrag() {
+  edit.drag = false;
+  document.body.classList.remove("dragging");
+}
+gameCanvas.addEventListener("pointerdown", (e) => {
+  if (!editMode || e.button !== 0) return;
+  const hit = entryAt(e);
+  editSelect(hit ? hit.entry : null);
+  if (!hit) return;
+  // Drag across a flat plane at the height you grabbed it.
+  edit.plane.set(new THREE.Vector3(0, 1, 0), -hit.point.y);
+  edit.off.copy(hit.entry.body.position).sub(hit.point);
+  edit.drag = true;
+  document.body.classList.add("dragging");
+  gameCanvas.setPointerCapture && gameCanvas.setPointerCapture(e.pointerId);
+});
+gameCanvas.addEventListener("pointermove", (e) => {
+  if (!editMode || !edit.drag || !edit.sel) return;
+  pointerRay(e);
+  if (!raycaster.ray.intersectPlane(edit.plane, _hit)) return;
+  const b = edit.sel.body.position;
+  moveEntry(edit.sel, clampTo(_hit.x + edit.off.x, -12, 12), b.y, clampTo(_hit.z + edit.off.z, -12, 12));
+});
+for (const t of ["pointerup", "pointercancel"]) gameCanvas.addEventListener(t, () => { if (edit.drag) endDrag(); });
+gameCanvas.addEventListener("wheel", (e) => {
+  if (!editMode || !edit.sel || edit.sel.couch) return;   // the couch stays on the floor
+  e.preventDefault();
+  const b = edit.sel.body.position;
+  moveEntry(edit.sel, b.x, clampTo(b.y - Math.sign(e.deltaY) * 0.1, 0.05, 4), b.z);
+}, { passive: false });
+// Returns true if the key was an edit-mode key.
+function editKey(e) {
+  const sel = edit.sel;
+  if ((e.key === "r" || e.key === "R") && sel) {
+    _eq.setFromEuler(0, (e.shiftKey ? -1 : 1) * Math.PI / 4, 0);
+    sel.body.quaternion = _eq.mult(sel.body.quaternion);
+    sel.mesh.quaternion.copy(sel.body.quaternion);
+    return true;
+  }
+  if ((e.key === "Delete" || e.key === "Backspace") && sel) {
+    editSelect(null);
+    if (sel.couch) { removeCouch(); couch.on = false; saveCouch(); syncCouchUI(); }
+    else {
+      removeEntries([sel]);
+      for (const group of insertStack) { const i = group.indexOf(sel); if (i >= 0) group.splice(i, 1); }
+      updateScore();
+    }
+    e.preventDefault();
+    return true;
+  }
+  return false;
+}
 
 // ---------------------------------------------------------------------------
 // Side panels (Insert, Voice, Stream) — one open at a time, Avatar included
@@ -4858,7 +4974,8 @@ function animate() {
     updateAvatarFromLandmarks(smoothed, poseDt, true);
   }
 
-  world.step(1 / 60, dt, 5);
+  if (!editMode) world.step(1 / 60, dt, 5);
+  if (edit.box) edit.box.update();
 
   for (const pin of pins) {
     pin.mesh.position.copy(pin.body.position);
@@ -5367,6 +5484,31 @@ async function selftestV24() {
   removeCouch(); couch.on = false; saveCouch();
   out.clearKey = true;
 
+  // Edit mode: drag a ball to a new spot with the mouse, lift it, turn it,
+  // delete it; nothing falls while editing.
+  const eb = spawnItem("ball", { x: 1.5, z: 1.5 })[0];
+  eb.body.position.set(1.5, 0.16, 1.5); eb.mesh.position.copy(eb.body.position);
+  setStreamCam("full", false);
+  camera.position.copy(CAM_HOME.pos); camera.lookAt(CAM_HOME.look); camera.updateMatrixWorld();
+  setEditMode(true);
+  scene.updateMatrixWorld(true);   // what each rendered frame does
+  const rect = gameCanvas.getBoundingClientRect();
+  const toScreen = (v) => { const p = v.clone().project(camera); return { clientX: rect.left + (p.x + 1) / 2 * rect.width, clientY: rect.top + (1 - p.y) / 2 * rect.height }; };
+  const from = toScreen(eb.mesh.position), to = toScreen(new THREE.Vector3(-1, 0.16, 1.5));
+  gameCanvas.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, ...from }));
+  if (edit.sel !== eb) throw new Error(`clicking a ball in edit mode didn't pick it up: sel=${edit.sel ? (pins.includes(edit.sel) ? "pin" : "prop") : "none"} at ${JSON.stringify(from)} rect ${rect.width}x${rect.height} ball ${eb.mesh.position.toArray().map((v) => v.toFixed(2))}`);
+  gameCanvas.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, ...to }));
+  gameCanvas.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, ...to }));
+  if (Math.abs(eb.body.position.x - -1) > 0.15) throw new Error(`dragging moved the ball to x=${eb.body.position.x.toFixed(2)}, not -1`);
+  gameCanvas.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, ...to }));
+  if (!(eb.body.position.y > 0.2)) throw new Error("scrolling didn't lift it");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
+  if (Math.abs(eb.body.quaternion.y) < 0.3) throw new Error("R didn't turn it");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }));
+  if (props.includes(eb)) throw new Error("Delete didn't remove it");
+  setEditMode(false);
+  out.editMode = true;
+
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
   const savedLook = { ...look };
@@ -5704,6 +5846,7 @@ if (params.has("demo")) {
       camera.position.copy(CAM_HOME.pos); camLook.copy(CAM_HOME.look);
     }
     if (params.has("solo")) setInterval(() => { headMesh.visible = false; for (const l of limbs) l.mesh.visible = false; for (const h of hands) h.mesh.visible = false; }, 30);
+    if (params.has("edit")) { setEditMode(true); editSelect(pins[pins.length - 1]); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
