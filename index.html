@@ -4130,7 +4130,44 @@ const rackBody = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: 
 rackBody.addShape(new CANNON.Box(new CANNON.Vec3(0.5, 0.7, 0.08)));
 world.addBody(rackBody);
 
-const blaster = { held: false, mesh: null, slot: 0, shots: [], cool: 0 };
+const blaster = { held: false, mesh: null, slot: 0, shots: [], cool: 0, flashT: 0 };
+// Muzzle flash: a burst of light at the barrel tip — a star-shaped glow
+// facing the camera, a cone of fire out the front, and a point light that
+// lights up your hand and what's nearby. The light always exists (just at
+// zero), since adding and removing lights makes the GPU recompile shaders.
+const FLASH_TIME = 0.06;
+const flash = new THREE.Group();
+{
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g2 = c.getContext("2d");
+  const rg = g2.createRadialGradient(64, 64, 0, 64, 64, 64);
+  rg.addColorStop(0, "rgba(255,255,230,1)"); rg.addColorStop(0.25, "rgba(255,220,90,0.95)");
+  rg.addColorStop(0.6, "rgba(255,130,20,0.45)"); rg.addColorStop(1, "rgba(255,90,0,0)");
+  g2.fillStyle = rg;
+  g2.beginPath();
+  for (let i = 0; i < 16; i++) {   // an 8-point star
+    const a = i * Math.PI / 8, r = i % 2 ? 26 : 64;
+    g2.lineTo(64 + Math.cos(a) * r, 64 + Math.sin(a) * r);
+  }
+  g2.fill();
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const star = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+  star.scale.setScalar(0.32);
+  star.position.z = 0.04;
+  flash.add(star);
+  const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+  core.scale.setScalar(0.12);
+  flash.add(core);
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 12, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+  cone.rotation.x = -Math.PI / 2;   // point out of the barrel (+Z)
+  cone.position.z = 0.12;
+  flash.add(cone);
+  flash.userData = { star, cone, core };
+  flash.visible = false;
+}
+const flashLight = new THREE.PointLight(0xffb84a, 0, 2.5, 2);
+scene.add(flashLight);
 blasterReady = true;
 const SHOT_MAX = 40, SHOT_SPEED = 13, SHOT_LIFE = 8;
 const _bWr = new THREE.Vector3(), _bDir = new THREE.Vector3(), _bTgt = new THREE.Vector3();
@@ -4161,6 +4198,17 @@ function updateBlaster(dt) {
     const old = blaster.shots.shift();
     removeEntries([old]);
   }
+  // Flash fades out over its short life.
+  if (blaster.flashT > 0) {
+    blaster.flashT = Math.max(0, blaster.flashT - dt);
+    const k = blaster.flashT / FLASH_TIME;
+    flash.visible = k > 0 && blaster.held;
+    flash.userData.star.material.opacity = k;
+    flash.userData.core.material.opacity = k;
+    flash.userData.cone.material.opacity = 0.85 * k;
+    flash.getWorldPosition(flashLight.position);
+    flashLight.intensity = 6 * k;
+  } else if (flashLight.intensity) { flashLight.intensity = 0; flash.visible = false; }
   if (!blaster.held) return;
   // Finger-gun with the hand holding it: fire, ~3 shots a second while held.
   if (firstP.gun.right && blaster.cool <= 0 && fireBlaster()) blaster.cool = 0.33;
@@ -4177,6 +4225,14 @@ function fireBlaster() {
   if (!blaster.held || blaster.cool > 0 || editMode) return null;
   blaster.cool = 0.15;
   blaster.mesh.updateMatrixWorld();
+  // Flash: random size and twist each shot so no two look the same.
+  if (flash.parent !== blaster.mesh) blaster.mesh.add(flash);
+  flash.position.set(0, 0.045, 0.36);
+  flash.visible = true;
+  flash.userData.star.scale.setScalar(0.26 + Math.random() * 0.14);
+  flash.userData.star.material.rotation = Math.random() * Math.PI;
+  flash.userData.cone.scale.set(1, 0.8 + Math.random() * 0.5, 1);
+  blaster.flashT = FLASH_TIME;
   const muzzle = new THREE.Vector3(0, 0.045, 0.36).applyMatrix4(blaster.mesh.matrixWorld);
   const dir = new THREE.Vector3(0, 0, 1).transformDirection(blaster.mesh.matrixWorld);
   const r = 0.045;
@@ -5999,6 +6055,12 @@ async function selftestV24() {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
   const shot = blaster.shots[blaster.shots.length - 1];
   if (blaster.shots.length !== shots0 + 1) throw new Error("Space didn't fire");
+  updateBlaster(0.01);
+  const fp = new THREE.Vector3(); flash.getWorldPosition(fp);
+  const mz = new THREE.Vector3(0, 0.045, 0.36).applyMatrix4(blaster.mesh.matrixWorld);
+  if (!flash.visible || flashLight.intensity <= 0 || fp.distanceTo(mz) > 0.01) throw new Error("no muzzle flash at the barrel tip");
+  updateBlaster(0.1);
+  if (flash.visible || flashLight.intensity !== 0) throw new Error("the muzzle flash didn't go out");
   _bDir.subVectors(smoothed[L.R_WRIST], smoothed[L.R_ELBOW]).normalize();
   const sv = new THREE.Vector3(shot.body.velocity.x, shot.body.velocity.y, shot.body.velocity.z).normalize();
   if (sv.dot(_bDir) < 0.95) throw new Error("the shot didn't go where your arm points");
@@ -6387,7 +6449,7 @@ if (params.has("demo")) {
       g2.fillStyle = "#fff"; g2.font = "bold 120px sans-serif"; g2.fillText("MY STREAM", 480, 200);
       useBgImage(c.toDataURL("image/png"), false).then(() => setStreamBg("image", false));
     }
-    if (params.has("blaster")) { toggleBlaster(); setInterval(fireBlaster, 400); }
+    if (params.has("blaster")) { toggleBlaster(); setInterval(() => { blaster.cool = 0; fireBlaster(); if (params.has("holdflash")) blaster.flashT = FLASH_TIME * 0.9; }, params.has("holdflash") ? 40 : 400); }
     if (params.has("phones")) { look.phones = true; applyLook(); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
