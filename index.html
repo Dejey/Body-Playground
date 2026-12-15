@@ -315,7 +315,7 @@
     </svg>
   </div>
   <div class="ld-bar"><i></i></div>
-  <div id="loading-text">Loading pose model...</div>
+  <div id="loading-text">Downloading game files…</div>
   <div class="ld-tip" id="ld-tip"></div>
   <div id="err"></div>
   <button id="start-btn" style="display:none">Allow Camera &amp; Start</button>
@@ -473,16 +473,61 @@
 <script type="importmap">
 {
   "imports": {
-    "three": "https://unpkg.com/three@0.160.1/build/three.module.js",
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js",
     "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/+esm"
   }
 }
 </script>
 
-<script type="module">
+<!-- Start every script download at once instead of one after another. -->
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js">
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/+esm">
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14">
+<script>
+// Loading watchdog. The game script only starts once three.js, the physics
+// engine and MediaPipe have downloaded. If that stalls (a blocker extension,
+// strict tracking prevention, a stuck cache) the screen would just sit there,
+// so say what's going on and offer a reload that skips the cache.
+(function () {
+  var t0 = Date.now();
+  function el(id) { return document.getElementById(id); }
+  function retry(label) {
+    var b = el("start-btn");
+    b.style.display = "inline-block"; b.textContent = label || "Reload";
+    b.onclick = function () { location.href = location.pathname + "?r=" + Date.now() + location.hash; };
+  }
+  window.__bpFail = function (msg) {
+    if (window.__bpStarted) return;
+    window.__bpFailed = true;
+    el("loading-text").textContent = "Couldn't load the game files.";
+    el("loading").dataset.stage = "error";
+    el("err").textContent = msg + "\n\nCheck your internet, or turn off ad / tracking blockers for this page " +
+      "(in Edge: the lock icon by the address → Tracking prevention → Off for this site).";
+    retry("Try again");
+  };
+  window.addEventListener("error", function (e) {
+    if (!window.__bpStarted && e && e.message) el("err").textContent = e.message;
+  });
+  var tick = setInterval(function () {
+    if (window.__bpStarted || window.__bpFailed) { clearInterval(tick); return; }
+    var s = Math.round((Date.now() - t0) / 1000);
+    if (s >= 10) {
+      el("loading-text").textContent = "Still downloading game files… " + s + "s";
+      el("err").textContent = "This is taking longer than usual. A slow connection, an ad blocker or " +
+        "tracking prevention can hold it up. Reloading often fixes it.";
+      if (el("start-btn").style.display !== "inline-block") retry("Reload");
+    }
+    if (s >= 45) window.__bpFail("The game scripts from cdn.jsdelivr.net never finished downloading.");
+  }, 1000);
+})();
+</script>
+<script type="module" onerror="__bpFail('A game script failed to download.')">
 import * as THREE from "three";
 import * as CANNON from "cannon-es";
 import { PoseLandmarker, FaceLandmarker, HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+window.__bpStarted = true;
+// Scripts arrived (even if the watchdog had given up): clear its messages.
+{ const e = document.getElementById("err"), b = document.getElementById("start-btn"); e.textContent = ""; b.style.display = "none"; b.onclick = null; document.getElementById("loading").dataset.stage = "model"; }
 
 // ---------------------------------------------------------------------------
 // DOM
