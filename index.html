@@ -227,30 +227,99 @@
 
   #loading {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    flex-direction: column; gap: 10px;
-    background: #0b0d12; color: #eef2ff; font-family: system-ui, sans-serif; z-index: 20;
+    flex-direction: column; gap: 12px; overflow: hidden;
+    color: #eef2ff; font-family: system-ui, sans-serif; z-index: 20;
+    background: linear-gradient(135deg, #0b0d1a, #1a1240, #0c2347, #0b0d1a);
+    background-size: 400% 400%; animation: ld-bg 14s ease-in-out infinite;
   }
-  #loading .spinner {
-    width: 36px; height: 36px; border-radius: 50%;
-    border: 4px solid rgba(255,255,255,.2); border-top-color: #4f7cff;
-    animation: spin 0.9s linear infinite;
+  @keyframes ld-bg { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+  /* Glowing balls and pins drifting behind everything. */
+  #loading .ld-float { position: absolute; opacity: .55; filter: blur(.3px); animation: ld-drift 9s ease-in-out infinite; pointer-events: none; }
+  #loading .ld-ball { border-radius: 50%; box-shadow: 0 0 28px currentColor; background: currentColor; }
+  #loading .ld-pin { width: 16px; height: 46px; border-radius: 9px 9px 6px 6px; background: linear-gradient(#f4f6ff, #b9c1d9); box-shadow: 0 0 18px rgba(200,210,255,.5); }
+  #loading .ld-pin::after { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 4px; background: #ff3b7a; }
+  @keyframes ld-drift { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-26px) rotate(14deg); } }
+  #loading .ld-title {
+    font-size: clamp(30px, 6vw, 62px); font-weight: 900; letter-spacing: .04em; line-height: 1; margin: 0 0 2px;
+    text-align: center; white-space: nowrap; position: relative;
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  #loading .ld-title span {
+    display: inline-block; background: linear-gradient(180deg, #8fb0ff, #4f7cff 55%, #a35bff);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 4px 14px rgba(79,124,255,.45));
+    animation: ld-pop .7s cubic-bezier(.3,1.6,.5,1) both, ld-bob 2.6s ease-in-out infinite;
+  }
+  @keyframes ld-pop { from { transform: translateY(40px) scale(.4); opacity: 0; } }
+  @keyframes ld-bob { 50% { transform: translateY(-6px); } }
+  #loading .ld-mascot { width: 130px; height: 170px; position: relative; }
+  #loading .ld-mascot svg { width: 100%; height: 100%; overflow: visible; }
+  #loading .ld-body { animation: ld-bounce .9s ease-in-out infinite; transform-origin: 60px 150px; }
+  #loading .ld-wave { animation: ld-wave .6s ease-in-out infinite alternate; transform-origin: 82px 66px; }
+  #loading .ld-swing { animation: ld-swing 1.8s ease-in-out infinite alternate; transform-origin: 38px 66px; }
+  #loading .ld-shadow { animation: ld-shadow .9s ease-in-out infinite; transform-origin: 60px 156px; }
+  @keyframes ld-bounce { 50% { transform: translateY(-8px) scaleY(1.02); } }
+  @keyframes ld-wave { from { transform: rotate(-150deg); } to { transform: rotate(-115deg); } }
+  @keyframes ld-swing { from { transform: rotate(12deg); } to { transform: rotate(-8deg); } }
+  @keyframes ld-shadow { 50% { transform: scaleX(.8); opacity: .5; } }
+  #loading .ld-bar { width: min(320px, 70vw); height: 8px; border-radius: 99px; background: rgba(255,255,255,.1); overflow: hidden; }
+  #loading .ld-bar i {
+    display: block; height: 100%; width: 12%; border-radius: inherit; transition: width .8s ease;
+    background: linear-gradient(90deg, #4f7cff, #a35bff, #ff3b7a, #4f7cff); background-size: 300% 100%;
+    animation: ld-shine 2s linear infinite;
+  }
+  @keyframes ld-shine { to { background-position: 300% 0; } }
+  #loading .ld-bar i { transition-duration: .35s; }
+  #loading[data-stage="error"] .ld-bar i { width: 100% !important; background: #ff5a6a; animation: none; }
+  #loading-text { font-size: 14px; color: #c9d3ff; letter-spacing: .02em; }
+  #loading .ld-tip { font-size: 13px; color: #8f9bc7; min-height: 18px; text-align: center; max-width: 80vw; transition: opacity .4s; }
+  #loading .ld-tip b { color: #ffd23a; }
   #loading button {
-    margin-top: 8px; cursor: pointer; background: #4f7cff; color: #fff; border: none;
-    border-radius: 8px; padding: 12px 20px; font-size: 15px; font-weight: 600;
+    margin-top: 8px; cursor: pointer; color: #fff; border: none;
+    border-radius: 12px; padding: 14px 26px; font-size: 16px; font-weight: 800; letter-spacing: .02em;
+    background: linear-gradient(135deg, #4f7cff, #a35bff);
+    box-shadow: 0 0 0 0 rgba(120,110,255,.6), 0 8px 24px rgba(79,124,255,.35);
+    animation: ld-pulse 1.8s ease-out infinite; transition: transform .15s;
   }
+  #loading button:hover { transform: translateY(-2px) scale(1.03); }
+  @keyframes ld-pulse { 70% { box-shadow: 0 0 0 16px rgba(120,110,255,0), 0 8px 24px rgba(79,124,255,.35); } 100% { box-shadow: 0 0 0 0 rgba(120,110,255,0), 0 8px 24px rgba(79,124,255,.35); } }
+  #version-boot { position: absolute; bottom: 12px; right: 16px; font-size: 12px; color: #5d6890; }
+  @media (prefers-reduced-motion: reduce) { #loading, #loading * { animation: none !important; } }
   #err { color: #ff8a8a; max-width: 480px; text-align: center; font-size: 13px; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 
-<div id="loading">
-  <div class="spinner"></div>
+<div id="loading" data-stage="model">
+  <div class="ld-float ld-ball" style="left:8%;top:18%;width:34px;height:34px;color:#4f9dff;animation-delay:-1s"></div>
+  <div class="ld-float ld-ball" style="right:12%;top:26%;width:22px;height:22px;color:#ffb84f;animation-delay:-3s"></div>
+  <div class="ld-float ld-ball" style="left:16%;bottom:16%;width:18px;height:18px;color:#ff3b7a;animation-delay:-5s"></div>
+  <div class="ld-float ld-ball" style="right:20%;bottom:12%;width:40px;height:40px;color:#39d98a;animation-delay:-2s"></div>
+  <div class="ld-float ld-pin" style="left:24%;top:12%;animation-delay:-4s"></div>
+  <div class="ld-float ld-pin" style="right:8%;bottom:30%;animation-delay:-6s"></div>
+  <div class="ld-float ld-pin" style="left:6%;bottom:38%;animation-delay:-7.5s"></div>
+  <h1 class="ld-title" id="ld-title">BODY PLAYGROUND</h1>
+  <div class="ld-mascot" aria-hidden="true">
+    <svg viewBox="0 0 120 170">
+      <ellipse class="ld-shadow" cx="60" cy="158" rx="30" ry="6" fill="rgba(0,0,0,.35)" />
+      <g class="ld-body">
+        <rect x="45" y="112" width="13" height="42" rx="6.5" fill="#3d66e0" />
+        <rect x="62" y="112" width="13" height="42" rx="6.5" fill="#3d66e0" />
+        <g class="ld-swing"><rect x="32" y="62" width="12" height="42" rx="6" fill="#4f7cff" /><circle cx="38" cy="106" r="8" fill="#8fb0ff" /></g>
+        <g class="ld-wave"><rect x="76" y="62" width="12" height="42" rx="6" fill="#4f7cff" /><circle cx="82" cy="106" r="8" fill="#8fb0ff" /></g>
+        <rect x="38" y="58" width="44" height="64" rx="22" fill="#4f7cff" />
+        <circle cx="60" cy="34" r="24" fill="#8fb0ff" />
+        <circle cx="51" cy="32" r="4" fill="#141826" /><circle cx="69" cy="32" r="4" fill="#141826" />
+        <circle cx="52.3" cy="30.6" r="1.3" fill="#fff" /><circle cx="70.3" cy="30.6" r="1.3" fill="#fff" />
+        <path d="M50 43 Q60 51 70 43" stroke="#2a1420" stroke-width="3" fill="none" stroke-linecap="round" />
+      </g>
+    </svg>
+  </div>
+  <div class="ld-bar"><i></i></div>
   <div id="loading-text">Loading pose model...</div>
+  <div class="ld-tip" id="ld-tip"></div>
   <div id="err"></div>
   <button id="start-btn" style="display:none">Allow Camera &amp; Start</button>
-  <div id="version-boot">v2.4</div>
+  <div id="version-boot">v3.2</div>
 </div>
 
 <canvas id="game-canvas"></canvas>
@@ -261,7 +330,7 @@
     <div id="status">Stand back so your whole body is in the camera, then swing at the pins.</div>
     <div id="map-name">Map 1/8: Bowling — press M</div>
     <div id="keys-hint">K avatar &middot; I insert &middot; V multiplayer &middot; F facecam &middot; P face paint &middot; E switch face &middot; H hide buttons &middot; M map</div>
-    <div id="version-tag">v2.4</div>
+    <div id="version-tag">v3.2</div>
   </div>
   <div class="panel" style="display:flex; flex-direction:column; gap:8px;">
     <button id="reset-btn">Reset Map</button>
@@ -420,6 +489,26 @@ import { PoseLandmarker, FaceLandmarker, HandLandmarker, FilesetResolver } from 
 // ---------------------------------------------------------------------------
 const loadingEl = document.getElementById("loading");
 const loadingText = document.getElementById("loading-text");
+// Loading screen: letters pop in one by one, and tips change while you wait.
+{
+  const t = document.getElementById("ld-title");
+  t.innerHTML = [...t.textContent].map((ch, i) => ch === " " ? "&nbsp;" : `<span style="animation-delay:${(i * 0.05).toFixed(2)}s, ${(0.8 + i * 0.08).toFixed(2)}s">${ch}</span>`).join("");
+  const TIPS = [
+    "Press <b>F</b> for facecam", "Press <b>U</b> for a blaster &mdash; make a finger-gun to shoot",
+    "Press <b>G</b> for first person &mdash; pinch to look around", "Press <b>B</b> to move things around",
+    "Press <b>P</b> to draw on your face", "Press <b>M</b> to switch maps",
+    "Press <b>V</b> to play with friends", "Press <b>I</b> to drop in balls, crates and your couch",
+    "Stand back so the camera sees all of you",
+  ];
+  const tipEl = document.getElementById("ld-tip");
+  let tipI = Math.floor(Math.random() * TIPS.length);
+  const nextTip = () => {
+    tipEl.style.opacity = 0;
+    setTimeout(() => { tipEl.innerHTML = "Tip: " + TIPS[tipI++ % TIPS.length]; tipEl.style.opacity = 1; }, 400);
+  };
+  tipEl.innerHTML = "Tip: " + TIPS[tipI++ % TIPS.length];
+  const tipTimer = setInterval(() => { if (document.getElementById("loading").style.display === "none") clearInterval(tipTimer); else nextTip(); }, 3500);
+}
 const errEl = document.getElementById("err");
 const startBtn = document.getElementById("start-btn");
 const statusEl = document.getElementById("status");
@@ -1846,14 +1935,43 @@ let lastVideoTime = -1;
 
 const POSE_MODEL = "full";
 
+// The loading bar: 0-1 of the whole start-up.
+const setLoadProgress = (f) => { const bar = document.querySelector("#loading .ld-bar i"); if (bar) bar.style.width = `${Math.round(clampTo(f, 0.03, 1) * 100)}%`; };
+// Download the model ourselves so the bar can show real progress (the
+// browser still caches it, so the next start is instant).
+async function fetchWithProgress(url, onProgress) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Couldn't download the body tracker (${res.status})`);
+  const total = +res.headers.get("content-length") || 0;
+  if (!res.body || !total) return new Uint8Array(await res.arrayBuffer());
+  const reader = res.body.getReader(), out = new Uint8Array(total);
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (got + value.length > out.length) return new Uint8Array(await new Blob([out.subarray(0, got), value]).arrayBuffer());
+    out.set(value, got); got += value.length;
+    onProgress(got, total);
+  }
+  return got === total ? out : out.subarray(0, got);
+}
 async function initPose() {
-  const fileset = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-  );
+  const mb = (n) => (n / 1048576).toFixed(1);
+  setLoadProgress(0.06);
+  const [fileset, model] = await Promise.all([
+    FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"),
+    fetchWithProgress(
+      `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${POSE_MODEL}/float16/1/pose_landmarker_${POSE_MODEL}.task`,
+      (got, total) => {
+        setLoadProgress(0.06 + 0.6 * got / total);
+        loadingText.textContent = `Downloading body tracker… ${mb(got)} / ${mb(total)} MB`;
+      }),
+  ]);
+  setLoadProgress(0.7);
+  loadingText.textContent = "Starting body tracker…";
   poseLandmarker = await PoseLandmarker.createFromOptions(fileset, {
     baseOptions: {
-      modelAssetPath:
-        `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${POSE_MODEL}/float16/1/pose_landmarker_${POSE_MODEL}.task`,
+      modelAssetBuffer: model,
       delegate: "GPU",
     },
     runningMode: "VIDEO",
@@ -5511,22 +5629,31 @@ function animate() {
 // ---------------------------------------------------------------------------
 async function boot() {
   try {
-    loadingText.textContent = "Loading pose model...";
+    loadingText.textContent = "Loading body tracker…";
+    // Camera already allowed: open it while the model loads instead of after.
+    let cameraAllowed = false;
+    try { cameraAllowed = (await navigator.permissions.query({ name: "camera" })).state === "granted"; } catch (e) { /* unknown: ask */ }
+    const earlyCamera = cameraAllowed || STREAM_URL ? initCamera() : null;
+    if (earlyCamera) earlyCamera.catch(() => {});   // reported below when awaited
     await initPose();
-    loadingText.textContent = "Ready.";
+    console.info(`Body tracker ready ${Math.round(performance.now())} ms after page start`);
+    loadingText.textContent = "Ready!";
+    loadingEl.dataset.stage = "ready";
+    setLoadProgress(0.78);
     // The Start button only exists so a camera prompt doesn't spring on you.
     // Once this site is allowed the camera there's no prompt left to warn
     // about, so go straight in — and a stream link opens inside OBS, where
     // nobody is around to click anything.
-    let cameraAllowed = false;
-    try { cameraAllowed = (await navigator.permissions.query({ name: "camera" })).state === "granted"; } catch (e) { /* unknown: ask */ }
-    if (!STREAM_URL && !cameraAllowed) {
+    if (!earlyCamera) {
       startBtn.style.display = "inline-block";
       await new Promise((resolve) => startBtn.addEventListener("click", resolve, { once: true }));
     }
 
-    loadingText.textContent = "Requesting camera access...";
-    await initCamera();
+    loadingText.textContent = earlyCamera ? "Opening camera…" : "Requesting camera access…";
+    loadingEl.dataset.stage = "camera";
+    setLoadProgress(0.9);
+    await (earlyCamera || initCamera());
+    setLoadProgress(1);
 
     loadingEl.style.display = "none";
     if (STREAM_URL) setCleanView(true);
@@ -5537,6 +5664,7 @@ async function boot() {
   } catch (e) {
     console.error(e);
     loadingText.textContent = "Something went wrong.";
+    loadingEl.dataset.stage = "error";
     errEl.textContent = (e && e.message) || String(e);
     if (STREAM_URL && e && /NotAllowed|NotFound|NotReadable|Permission/i.test(e.name + e.message)) {
       errEl.textContent += "\n\nIn OBS: close OBS and start it again with --enable-media-stream " +
