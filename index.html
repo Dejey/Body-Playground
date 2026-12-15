@@ -376,6 +376,7 @@
     <input type="file" id="st-img-file" accept="image/*" hidden />
     <div class="cp-hint">Fills the view behind you, cropped to fit. OBS browser sources keep their own copy of settings, so for OBS use a window capture.</div>
   </div>
+  <div class="cp-row"><label class="fp-check" style="flex:1"><input type="checkbox" id="st-phones" /> Headphones</label><input type="color" id="st-phones-color" style="width:48px;height:26px;border:none;background:none;cursor:pointer" /></div>
   <div class="cp-label">Camera</div>
   <div class="seg" id="st-cam"><button data-v="full">Room</button><button data-v="follow">Follow</button><button data-v="close">Close-up</button><button data-v="face">Face</button></div>
   <button class="sp-btn primary" id="st-clean">Hide all buttons (H)</button>
@@ -1368,7 +1369,7 @@ loadMap(savedMap, false);   // deferred from above: needs setClub()
 const HEAD_R = 0.13;
 const LOOK_KEY = "bodyPlaygroundLook";
 
-const DEFAULT_LOOK = { hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100 };
+const DEFAULT_LOOK = { hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100, phones: false, phonesColor: "#ff3b7a" };
 const look = { ...DEFAULT_LOOK };
 
 const HAT_KINDS = [
@@ -1465,14 +1466,47 @@ function disposeHat(g) {
   });
 }
 
+// Streamer headset: a band over the top in your colour, padded ear cups and
+// a mic boom reaching toward the mouth. Sized for the 0.13 m head.
+function buildPhones(color) {
+  const g = new THREE.Group();
+  const band = new THREE.MeshStandardMaterial({ color, roughness: 0.4 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1b1d24, roughness: 0.7 });
+  const add = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); k.rotation.set(rx, ry, rz); k.castShadow = true; g.add(k); return k; };
+  add(new THREE.TorusGeometry(0.142, 0.012, 8, 28, Math.PI), band, 0, 0.005, -0.005);          // headband
+  for (const sx of [-1, 1]) {
+    add(new THREE.CylinderGeometry(0.052, 0.052, 0.04, 20), band, sx * 0.142, 0, 0, 0, 0, Math.PI / 2);        // cup shell
+    add(new THREE.CylinderGeometry(0.047, 0.047, 0.016, 20), dark, sx * 0.121, 0, 0, 0, 0, Math.PI / 2);       // cushion
+    add(new THREE.CylinderGeometry(0.034, 0.034, 0.006, 20), dark, sx * 0.164, 0, 0, 0, 0, Math.PI / 2);       // outer plate
+  }
+  // Mic boom from the left cup toward the mouth, with a foam tip.
+  const from = new THREE.Vector3(0.15, -0.025, 0.03), to = new THREE.Vector3(0.055, -0.085, 0.13);
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, from.distanceTo(to), 8), dark);
+  boom.position.copy(from).add(to).multiplyScalar(0.5);
+  boom.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.clone().sub(from).normalize());
+  boom.castShadow = true;
+  g.add(boom);
+  add(new THREE.SphereGeometry(0.015, 12, 10), dark, to.x, to.y, to.z);
+  g.userData.phones = true;
+  return g;
+}
+// Hat and headset share one group on the head.
+function buildHeadwear(l) {
+  const g = new THREE.Group();
+  const hat = buildHat(l.hat, l.hatColor);
+  if (hat) g.add(hat);
+  if (l.phones) g.add(buildPhones(l.phonesColor));
+  return g;
+}
+
 function rebuildHat() {
   if (hatGroup) {
     headMesh.remove(hatGroup);
     disposeHat(hatGroup);
     hatGroup = null;
   }
-  hatGroup = buildHat(look.hat, look.hatColor);
-  if (hatGroup) headMesh.add(hatGroup);
+  hatGroup = buildHeadwear(look);
+  headMesh.add(hatGroup);
 }
 
 function applyLook() {
@@ -1498,6 +1532,8 @@ function loadLook() {
     // 90 was the old default, and it got saved for everyone on their first
     // visit: move that to the new solid default once. Any other choice stays.
     if (!saved.solid && look.opacity === 90) look.opacity = 100;
+    look.phones = look.phones === true;
+    if (!/^#[0-9a-f]{6}$/i.test(look.phonesColor)) look.phonesColor = DEFAULT_LOOK.phonesColor;
   } catch (e) { /* ignore malformed */ }
 }
 
@@ -4206,6 +4242,10 @@ document.getElementById("insert-btn").addEventListener("click", () => toggleSide
 document.getElementById("voice-btn").addEventListener("click", () => toggleSidePanel("voice-panel"));
 document.getElementById("stream-btn").addEventListener("click", () => toggleSidePanel("stream-panel"));
 
+const stPhones = document.getElementById("st-phones"), stPhonesColor = document.getElementById("st-phones-color");
+stPhones.checked = !!look.phones; stPhonesColor.value = look.phonesColor;
+stPhones.addEventListener("change", () => { look.phones = stPhones.checked; applyLook(); });
+stPhonesColor.addEventListener("input", () => { look.phonesColor = stPhonesColor.value; if (look.phones) applyLook(); else try { localStorage.setItem(LOOK_KEY, JSON.stringify({ ...look, solid: true })); } catch (e) { /* private mode */ } });
 for (const b of document.querySelectorAll("#st-bg button")) b.addEventListener("click", () => {
   setStreamBg(b.dataset.v);
   if (b.dataset.v === "image" && !bgImage.tex) document.getElementById("st-img-file").click();
@@ -4975,7 +5015,7 @@ function acceptCall(call, initiated = false) {
 }
 
 function lookForNet() {
-  return { hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body };
+  return { hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body, phones: !!look.phones, phonesColor: look.phonesColor };
 }
 
 function sanitizeLook(l) {
@@ -4985,6 +5025,8 @@ function sanitizeLook(l) {
     hatColor: hex(l && l.hatColor, DEFAULT_LOOK.hatColor),
     skin: hex(l && l.skin, DEFAULT_LOOK.skin),
     body: hex(l && l.body, DEFAULT_LOOK.body),
+    phones: !!(l && l.phones === true),
+    phonesColor: hex(l && l.phonesColor, DEFAULT_LOOK.phonesColor),
   };
 }
 
@@ -5043,8 +5085,8 @@ function setRemoteHat(p) {
     disposeHat(rig.hat);
     rig.hat = null;
   }
-  rig.hat = buildHat(p.look.hat, p.look.hatColor);
-  if (rig.hat) rig.head.add(rig.hat);
+  rig.hat = buildHeadwear(p.look);
+  rig.head.add(rig.hat);
 }
 
 function nameTagTexture(name) {
@@ -5991,6 +6033,14 @@ async function selftestV24() {
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("U didn't put the blaster back");
   out.blaster = true;
 
+  // Headphones: on your head (and your friend's sees them via the look).
+  const phonesWas = look.phones;
+  look.phones = true; applyLook();
+  if (!hatGroup.children.some((c) => c.userData.phones)) throw new Error("headphones didn't go on");
+  if (!sanitizeLook(lookForNet()).phones) throw new Error("friends wouldn't see the headphones");
+  look.phones = phonesWas; applyLook();
+  out.headphones = true;
+
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
   const savedLook = { ...look };
@@ -6338,6 +6388,7 @@ if (params.has("demo")) {
       useBgImage(c.toDataURL("image/png"), false).then(() => setStreamBg("image", false));
     }
     if (params.has("blaster")) { toggleBlaster(); setInterval(fireBlaster, 400); }
+    if (params.has("phones")) { look.phones = true; applyLook(); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
