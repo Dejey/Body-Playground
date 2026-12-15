@@ -3679,10 +3679,66 @@ function tickHands(now) {
   try { readPinches(firstP.lm.detectForVideo(video, now)); } catch (e) { /* skip a frame */ }
 }
 
+// Your own hands as seen from your eyes: a mitten (palm, four fingers, a
+// thumb) instead of the ball the other views use, pointing the way the
+// tracker's index and pinky points say your hand points.
+const FP_HIDE = new Set(["torso", "lUpperArm", "rUpperArm"]);   // they'd fill the bottom of the view
+function makeMitten(side) {
+  const g = new THREE.Group();
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), jointMat);
+  palm.scale.set(0.045, 0.02, 0.05);
+  g.add(palm);
+  for (let f = 0; f < 4; f++) {
+    const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.045 - Math.abs(f - 1.5) * 0.008, 3, 6), jointMat);
+    finger.rotation.x = Math.PI / 2;
+    finger.position.set((f - 1.5) * 0.021, 0, 0.068);
+    g.add(finger);
+  }
+  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.03, 3, 6), jointMat);
+  thumb.rotation.set(Math.PI / 2, 0, side * 0.9);
+  thumb.rotation.order = "ZXY";
+  thumb.position.set(side * 0.052, 0.004, 0.022);
+  g.add(thumb);
+  g.scale.setScalar(1.7);   // a little big, like hands in a first-person game
+  g.visible = false;
+  scene.add(g);
+  return g;
+}
+const mittens = [makeMitten(1), makeMitten(-1)];   // hands[0] is the L_WRIST hand
+const MITTEN_PTS = [[L.L_WRIST, L.L_INDEX, L.L_PINKY, L.L_ELBOW], [L.R_WRIST, L.R_INDEX, L.R_PINKY, L.R_ELBOW]];
+const _mF = new THREE.Vector3(), _mS = new THREE.Vector3(), _mU = new THREE.Vector3(), _mM = new THREE.Matrix4(), _mQ = new THREE.Quaternion();
+function placeMittens(on, dt) {
+  mittens.forEach((m, i) => {
+    hands[i].mesh.visible = !on;
+    m.visible = on && !!smoothed;
+    if (!m.visible) return;
+    const [wr, ix, pk, el] = MITTEN_PTS[i];
+    m.position.copy(hands[i].mesh.position);
+    m.updateMatrixWorld();
+    // Forward: wrist to the knuckles (or along the forearm if they're lost).
+    _mF.addVectors(smoothed[ix], smoothed[pk]).multiplyScalar(0.5).sub(smoothed[wr]);
+    const knuckles = _mF.length();
+    _mU.subVectors(smoothed[wr], smoothed[el]).normalize();   // along the forearm
+    // Knuckles lost or bent back on themselves: point along the forearm.
+    if (knuckles < 0.02 || knuckles > 0.2 || _mF.dot(_mU) < 0) _mF.copy(_mU);
+    else _mF.normalize().lerp(_mU, 0.35).normalize();
+    _mS.subVectors(smoothed[ix], smoothed[pk]);
+    _mS.addScaledVector(_mF, -_mS.dot(_mF));
+    if (_mS.lengthSq() < 1e-5) _mS.set(1, 0, 0).addScaledVector(_mF, -_mF.x);
+    _mS.normalize();
+    _mU.crossVectors(_mF, _mS);
+    _mM.makeBasis(_mS, _mU, _mF);
+    _mQ.setFromRotationMatrix(_mM);
+    m.quaternion.slerp(_mQ, kOf(dt, 0.08));
+  });
+}
+
 // Called every frame from the stream camera.
 function firstPersonFrame(dt) {
   const first = streamCam === "first";
   headMesh.visible = !first;
+  for (const l of limbs) if (FP_HIDE.has(l.seg.name)) l.mesh.visible = !first;
+  placeMittens(first, dt);
   // Mirror the picture, like the rest of the game: your right hand on the right.
   gameCanvas.style.transform = first ? "scaleX(-1)" : "";
   if (!first) return;
@@ -5033,6 +5089,7 @@ async function selftestV24() {
   for (let i = 0; i < 60; i++) updateStreamCamera(1 / 60);
   headMesh.getWorldPosition(_head);
   const eyeGap = camera.position.distanceTo(_head);
+  if (!mittens[1].visible || hands[1].mesh.visible || limbs.find((l) => l.seg.name === "torso").mesh.visible) throw new Error("first person still shows the ball hands or your own torso");
   if (eyeGap > 0.25 || headMesh.visible) throw new Error(`first person camera ${eyeGap.toFixed(2)} m from the head, head visible: ${headMesh.visible}`);
   const mk = (cx, pinched) => { const h = Array.from({ length: 21 }, () => ({ x: cx, y: 0.5 })); h[9] = { x: cx, y: 0.4 }; h[4] = { x: cx + 0.02, y: 0.45 }; h[8] = { x: cx + (pinched ? 0.025 : 0.08), y: 0.45 }; return h; };
   firstP.noseX = 0.5;
@@ -5050,6 +5107,7 @@ async function selftestV24() {
   updateStreamCamera(1 / 60);
   if (!(yawR > 0.5 && Math.abs(yawBoth) < 0.15 && yawL < -0.5)) throw new Error(`pinch turning wrong: right ${yawR.toFixed(2)}, both ${yawBoth.toFixed(2)}, left ${yawL.toFixed(2)}`);
   if (!headMesh.visible || gameCanvas.style.transform) throw new Error("leaving first person didn't restore the head / picture");
+  if (!hands[0].mesh.visible || mittens[0].visible || !limbs.every((l) => l.mesh.visible)) throw new Error("leaving first person didn't bring the arms and ball hands back");
   out.firstPerson = { eyeGapM: +eyeGap.toFixed(2), yawRight: +yawR.toFixed(2), yawLeft: +yawL.toFixed(2) };
 
   // Default solidity is 100, and the old saved default (90) moves up once.
@@ -5377,6 +5435,7 @@ if (params.has("demo")) {
       rest: { jaw: 0.18, smile: 0.08 }, talk: { jaw: 0.45 },
     }[params.get("expr")];
     if (params.has("yaw")) firstP.yaw = +params.get("yaw") || 0;
+    if (params.has("pitch")) firstP.pitch = +params.get("pitch") || 0;
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
     let t = 0;
@@ -5387,7 +5446,7 @@ if (params.has("demo")) {
     }
     setInterval(() => {
       t += 1 / 30;
-      window.__test.step(1, Math.sin(t * 1.5) * 0.5);
+      window.__test.step(1, params.has("swing") ? +params.get("swing") : Math.sin(t * 1.5) * 0.5);
       if (ghost) {
         const arr = [];
         for (const v of smoothed) arr.push(Math.round(v.x * 1000), Math.round(v.y * 1000), Math.round(v.z * 1000));
