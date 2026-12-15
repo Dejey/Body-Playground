@@ -1457,6 +1457,10 @@ function headQuat(lm, out) {
   _hZ.normalize();
   if (_hZ.z < -0.2) return null;   // facing away: the face landmarks are guesses
   _hY.crossVectors(_hZ, _hX);
+  // Which ear the camera calls "left" depends on its handedness, and real
+  // webcams disagree with the test body — taking it at face value flipped
+  // heads upside down. Up is up: if the ears put it below, swap them.
+  if (_hY.y < 0) { _hX.negate(); _hY.negate(); }
   _hM.makeBasis(_hX, _hY, _hZ);
   out.setFromRotationMatrix(_hM);
   _hPitch.setFromAxisAngle(_hX.set(1, 0, 0), -HEAD_NEUTRAL_PITCH);
@@ -4564,6 +4568,11 @@ async function selftestV24() {
   T.reset(); T.step(30, 0);
   const headRest = headAngles();
   if (Math.abs(headRest.yaw) > 6 || Math.abs(headRest.pitch) > 8) throw new Error(`head not straight at rest (yaw ${headRest.yaw.toFixed(1)}, pitch ${headRest.pitch.toFixed(1)})`);
+  // Real cameras label the ears the other way round from this test body.
+  T.step(20, 0, (w) => { const t = w[L.L_EAR]; w[L.L_EAR] = w[L.R_EAR]; w[L.R_EAR] = t; });
+  const upV = new THREE.Vector3(0, 1, 0).applyQuaternion(headMesh.quaternion);
+  if (upV.y < 0.9) throw new Error(`head upside down with the ears swapped (up.y ${upV.y.toFixed(2)})`);
+  T.step(20, 0);
   T.step(20, 0, turnHead(35, 0));
   const headTurned = headAngles();
   T.step(20, 0, turnHead(0, 25));
