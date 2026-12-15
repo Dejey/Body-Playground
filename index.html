@@ -4114,7 +4114,8 @@ function toggleBlaster() {
   }
   scene.add(blaster.mesh);
   blaster.held = true;
-  showToast("Got a blaster — point with your right arm, Space to shoot, U to put it back");
+  ensureHandModel();
+  showToast("Got a blaster — make a finger-gun with your right hand (or press Space) to shoot");
 }
 // Each frame: in your right hand, barrel along your forearm.
 function updateBlaster(dt) {
@@ -4125,6 +4126,8 @@ function updateBlaster(dt) {
     removeEntries([old]);
   }
   if (!blaster.held) return;
+  // Finger-gun with the hand holding it: fire, ~3 shots a second while held.
+  if (firstP.gun.right && blaster.cool <= 0 && fireBlaster()) blaster.cool = 0.33;
   const hand = hands[1].mesh.position;
   _bWr.copy(hand);
   if (smoothed) _bDir.subVectors(smoothed[L.R_WRIST], smoothed[L.R_ELBOW]);
@@ -4250,6 +4253,7 @@ document.getElementById("face-btn").addEventListener("click", () => toggleFaceca
 // face forward again. The arrow keys turn too. A hand model (separate from
 // the body model) loads the first time you use it.
 const firstP = { yaw: 0, pitch: -0.15, lm: null, loading: false, failed: false, lastMs: 0,
+                 gun: { left: false, right: false }, gunCount: { left: 0, right: 0 },
                  pinch: { left: false, right: false }, raw: { left: false, right: false }, count: { left: 0, right: 0 }, both: 0, noseX: 0.5, keys: { left: false, right: false } };
 const FP_TURN = 1.6;          // rad/s while pinching (~90°/s)
 // Thumb tip to index tip, in real centimetres from the hand model's 3D
@@ -4303,14 +4307,31 @@ async function ensureHandModel() {
 
 // Which of YOUR hands each pinch is: in the raw (unmirrored) camera picture
 // your right hand is on the left of your nose.
+// The gun sign: index finger out, thumb up and away, the other three curled.
+// Fingers count as out when the tip is clearly farther from the wrist than
+// the middle knuckle (3D hand points, so turning your hand doesn't matter).
+function isGunSign(w) {
+  if (!w || w.length < 21) return false;
+  const d = (a, b) => Math.hypot(w[a].x - w[b].x, w[a].y - w[b].y, w[a].z - w[b].z);
+  const out = (tip, pip) => d(0, tip) > d(0, pip) * 1.12;
+  const curled = (tip, pip) => d(0, tip) < d(0, pip) * 1.02;
+  const palm = d(0, 9);
+  if (palm < 1e-4 || !out(8, 6)) return false;
+  const thumbOut = d(4, 5) > palm * 0.55;
+  const folded = [curled(12, 10), curled(16, 14), curled(20, 18)].filter(Boolean).length;
+  return thumbOut && folded >= 2;
+}
+
 function readPinches(result) {
   const now = { left: false, right: false };
+  const gunNow = { left: false, right: false };
   const hands = (result && result.landmarks) || [];
   const worlds = (result && result.worldLandmarks) || [];
   hands.forEach((h, k) => {
     const side = h[0].x < firstP.noseX ? "right" : "left";
     const was = firstP.raw[side];
     const w = worlds[k];
+    if (isGunSign(w)) gunNow[side] = true;
     let pinched;
     if (w && w[4] && w[8]) {
       const gap = Math.hypot(w[4].x - w[8].x, w[4].y - w[8].y, w[4].z - w[8].z);
@@ -4324,6 +4345,11 @@ function readPinches(result) {
     now[side] = now[side] || pinched;
   });
   firstP.raw = now;
+  // Gun sign also has to show on two readings in a row.
+  for (const side of ["left", "right"]) {
+    firstP.gunCount[side] = gunNow[side] ? firstP.gunCount[side] + 1 : 0;
+    firstP.gun[side] = firstP.gunCount[side] >= PINCH_FRAMES;
+  }
   // A pinch has to show on a couple of readings in a row; letting go is instant.
   for (const side of ["left", "right"]) {
     firstP.count[side] = now[side] ? firstP.count[side] + 1 : 0;
@@ -4332,7 +4358,7 @@ function readPinches(result) {
 }
 
 function tickHands(now) {
-  if (streamCam !== "first" || !firstP.lm || video.readyState < 2) return;
+  if ((streamCam !== "first" && !(blasterReady && blaster.held)) || !firstP.lm || video.readyState < 2) return;
   if (now - firstP.lastMs < 60) return;
   firstP.lastMs = now;
   try { readPinches(firstP.lm.detectForVideo(video, now)); } catch (e) { /* skip a frame */ }
@@ -5934,6 +5960,33 @@ async function selftestV24() {
   _bDir.subVectors(smoothed[L.R_WRIST], smoothed[L.R_ELBOW]).normalize();
   const sv = new THREE.Vector3(shot.body.velocity.x, shot.body.velocity.y, shot.body.velocity.z).normalize();
   if (sv.dot(_bDir) < 0.95) throw new Error("the shot didn't go where your arm points");
+  // Finger-gun: index out, thumb up, others curled → fires; a fist or an
+  // open hand doesn't.
+  const handPts = (fingers, thumbUp) => {
+    const w = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+    w[1] = { x: 0.02, y: 0.03, z: 0 }; w[2] = { x: 0.04, y: 0.05, z: 0 }; w[3] = { x: 0.05, y: thumbUp ? 0.07 : 0.03, z: 0 };
+    w[4] = thumbUp ? { x: 0.06, y: 0.1, z: 0 } : { x: 0.075, y: 0.01, z: 0 };
+    [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]].forEach(([m, pip, dip, tip], f) => {
+      const yy = -f * 0.02;
+      w[m] = { x: 0.08, y: yy, z: 0 };
+      if (fingers[f]) { w[pip] = { x: 0.11, y: yy, z: 0 }; w[dip] = { x: 0.13, y: yy, z: 0 }; w[tip] = { x: 0.15, y: yy, z: 0 }; }
+      else { w[pip] = { x: 0.1, y: yy, z: 0.02 }; w[dip] = { x: 0.09, y: yy, z: 0.03 }; w[tip] = { x: 0.07, y: yy, z: 0.02 }; }
+    });
+    return w;
+  };
+  const gunHand = handPts([1, 0, 0, 0], true), fist = handPts([0, 0, 0, 0], false), openHand = handPts([1, 1, 1, 1], true);
+  if (!isGunSign(gunHand) || isGunSign(fist) || isGunSign(openHand)) throw new Error(`finger-gun check wrong: gun ${isGunSign(gunHand)}, fist ${isGunSign(fist)}, open ${isGunSign(openHand)}`);
+  const imgHand = Array.from({ length: 21 }, () => ({ x: 0.3, y: 0.5 }));   // left of the nose in the camera = your right hand
+  firstP.noseX = 0.5;
+  blaster.cool = 0;
+  const shotsG = blaster.shots.length;
+  for (let i = 0; i < 2; i++) readPinches({ landmarks: [imgHand], worldLandmarks: [gunHand] });
+  updateBlaster(1 / 60);
+  if (blaster.shots.length !== shotsG + 1) throw new Error("a finger-gun with the blaster hand didn't fire");
+  for (let i = 0; i < 2; i++) readPinches({ landmarks: [imgHand], worldLandmarks: [fist] });
+  blaster.cool = 0; updateBlaster(1 / 60);
+  if (blaster.shots.length !== shotsG + 1) throw new Error("a fist fired");
+  readPinches({ landmarks: [], worldLandmarks: [] });
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "u" }));
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("U didn't put the blaster back");
   out.blaster = true;
