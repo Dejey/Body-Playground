@@ -338,6 +338,10 @@
   <div class="cp-row"><span>Colour</span><input type="color" id="couch-color" style="width:60px;height:28px;border:none;background:none;cursor:pointer" /></div>
   <div class="cp-row" style="margin-top:6px"><button class="sp-btn small" id="couch-place" style="flex:1">Put it behind me</button><button class="sp-btn small" id="couch-remove">Remove</button></div>
   <div class="cp-hint">Sitting while you stream? It goes right behind where you are and stays there, even when you switch maps.</div>
+  <div class="cp-label">Save as a map</div>
+  <div class="cp-row" style="margin-top:0"><input id="map-name" class="sp-input" maxlength="20" placeholder="Streamer" /><button class="sp-btn small" id="map-save">Save</button></div>
+  <button class="sp-btn" id="map-delete" style="display:none">Delete this map</button>
+  <div class="cp-hint">Saves everything as it is now &mdash; moved, deleted and dropped-in things &mdash; as a map you can switch to with M.</div>
   <button class="sp-btn" id="ins-undo">Undo last (Ctrl+Z)</button>
   <div class="cp-hint">Click the floor to drop more of the last thing you picked. Keys 1&ndash;8 drop items with this panel closed.</div>
 </div>
@@ -1085,11 +1089,111 @@ function loadMap(index, announce = true) {
   setClub(!!map.club);
 
   map.build();
+  [...pins, ...props].forEach((e, i) => { e.base = i; });
+  mapBaseCount = pins.length + props.length;
+  if (map.layout) applyLayout(map.layout);
   updateScore();
+  if (myMapsReady) syncMyMapUI();
 
   mapNameEl.textContent = `Map ${currentMap + 1}/${MAPS.length}: ${map.label} — press M`;
   if (announce) showToast(`${map.label} — ${map.hint}`);
   try { localStorage.setItem(MAP_KEY, String(currentMap)); } catch (e) { /* private mode */ }
+}
+
+// ---------------------------------------------------------------------------
+// Your own maps: a snapshot of the current one — where each of the map's own
+// things is now (or that you deleted it), plus everything you dropped in —
+// saved in this browser and added to the M rotation.
+// ---------------------------------------------------------------------------
+const MY_MAPS_KEY = "bodyPlaygroundMyMaps";
+const MY_MAPS_MAX = 12;
+let mapBaseCount = 0;
+var myMapsReady = false;
+const BUILTIN_MAPS = MAPS.length;
+const r4 = (v) => Math.round(v * 1e4) / 1e4;
+const poseOf = (e) => ({ p: [e.body.position.x, e.body.position.y, e.body.position.z].map(r4),
+                         q: [e.body.quaternion.x, e.body.quaternion.y, e.body.quaternion.z, e.body.quaternion.w].map(r4) });
+function setPose(e, pose) {
+  if (!pose || !Array.isArray(pose.p) || !Array.isArray(pose.q) || ![...pose.p, ...pose.q].every(Number.isFinite)) return;
+  e.body.position.set(pose.p[0], pose.p[1], pose.p[2]);
+  e.body.quaternion.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
+  e.body.quaternion.normalize();
+  e.body.velocity.set(0, 0, 0);
+  e.body.angularVelocity.set(0, 0, 0);
+  e.mesh.position.copy(e.body.position);
+  e.mesh.quaternion.copy(e.body.quaternion);
+}
+function snapshotLayout() {
+  const base = new Array(mapBaseCount).fill(null);
+  for (const e of [...pins, ...props]) if (e.base != null && !e.couch) base[e.base] = poseOf(e);
+  const items = [];
+  for (const g of insertStack) {
+    if (!g.item || !g.length) continue;
+    items.push({ kind: g.item.kind, extra: g.item.extra, size: g.item.size, parts: g.map(poseOf) });
+  }
+  return { base, items };
+}
+function applyLayout(layout) {
+  const gone = [];
+  for (const e of [...pins, ...props]) {
+    if (e.base == null || !layout.base || e.base >= layout.base.length) continue;
+    const pose = layout.base[e.base];
+    if (pose === null) gone.push(e); else setPose(e, pose);
+  }
+  if (gone.length) removeEntries(gone);
+  const sizeWas = insertSize;
+  for (const g of layout.items || []) {
+    if (!g || !ITEM_KINDS.has(g.kind) || !g.parts || !g.parts[0]) continue;
+    insertSize = clampTo(+g.size || 1, 0.5, 2);
+    const es = spawnItem(g.kind, { x: g.parts[0].p[0], z: g.parts[0].p[2] }, g.extra);
+    es.forEach((e, k) => setPose(e, g.parts[k]));
+  }
+  insertSize = sizeWas;
+}
+function loadMyMaps() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(MY_MAPS_KEY) || "[]"); } catch (e) { list = []; }
+  if (!Array.isArray(list)) list = [];
+  MAPS.length = BUILTIN_MAPS;
+  for (const m of list.slice(0, MY_MAPS_MAX)) {
+    const base = MAPS.slice(0, BUILTIN_MAPS).find((b) => b.id === m.baseId);
+    if (!base || typeof m.name !== "string" || !m.layout) continue;
+    MAPS.push({ ...base, id: "my:" + m.name, label: m.name.slice(0, 20), hint: "Your map.", mine: true, layout: m.layout });
+  }
+  return list;
+}
+function saveMyMap(name) {
+  name = (name || "").trim().slice(0, 20) || "Streamer";
+  const here = MAPS[currentMap];
+  const baseId = here.mine ? MAPS.slice(0, BUILTIN_MAPS).find((b) => b.build === here.build).id : here.id;
+  const list = loadMyMaps().filter((m) => m.name !== name);
+  list.push({ name, baseId, layout: snapshotLayout() });
+  try { localStorage.setItem(MY_MAPS_KEY, JSON.stringify(list.slice(-MY_MAPS_MAX))); }
+  catch (e) { showToast("Couldn't save — the browser's storage is full"); return -1; }
+  loadMyMaps();
+  const idx = MAPS.findIndex((m) => m.id === "my:" + name);
+  currentMap = idx;   // you're on it now, as it is
+  try { localStorage.setItem(MAP_KEY, String(idx)); } catch (e) { /* private mode */ }
+  mapNameEl.textContent = `Map ${idx + 1}/${MAPS.length}: ${MAPS[idx].label} — press M`;
+  syncMyMapUI();
+  showToast(`Saved "${name}" — press M to switch maps`);
+  return idx;
+}
+function deleteMyMap() {
+  const here = MAPS[currentMap];
+  if (!here.mine) return;
+  const name = here.label;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(MY_MAPS_KEY) || "[]"); } catch (e) { list = []; }
+  try { localStorage.setItem(MY_MAPS_KEY, JSON.stringify(list.filter((m) => m.name !== name))); } catch (e) { /* private mode */ }
+  loadMyMaps();
+  loadMap(0);
+  showToast(`Deleted "${name}"`);
+}
+function syncMyMapUI() {
+  const here = MAPS[currentMap];
+  document.getElementById("map-delete").style.display = here && here.mine ? "" : "none";
+  if (here && here.mine) document.getElementById("map-name").value = here.label;
 }
 
 function showToast(text) {
@@ -1103,6 +1207,7 @@ resetBtn.addEventListener("click", () => loadMap(currentMap, false));
 
 let savedMap = 0;
 try { savedMap = parseInt(localStorage.getItem(MAP_KEY) || "0", 10) || 0; } catch (e) { /* ignore */ }
+loadMyMaps();
 // First load is deferred to below, once the club exists — loadMap() toggles it.
 
 // ---------------------------------------------------------------------------
@@ -3432,6 +3537,7 @@ function spawnItem(kind, at = null, extra = null) {
   const [x, z] = at ? safeSpot(at.x, at.z) : dropSpot();
   const entries = buildItem(kind, x, z, insertSize, extra);
   if (!entries.length) return entries;
+  entries.item = { kind, extra, size: insertSize };
   insertStack.push(entries);
   lastPick = { kind, extra };
   trimInserts();
@@ -3750,6 +3856,12 @@ function addSign() {
 document.getElementById("ins-text-add").addEventListener("click", addSign);
 insText.addEventListener("keydown", (e) => { if (e.key === "Enter") addSign(); });
 document.getElementById("ins-undo").addEventListener("click", undoInsert);
+const ITEM_KINDS = new Set([...ITEMS.map((i) => i.id), "picture", "text"]);
+document.getElementById("map-save").addEventListener("click", () => saveMyMap(document.getElementById("map-name").value));
+document.getElementById("map-name").addEventListener("keydown", (e) => { if (e.key === "Enter") saveMyMap(e.target.value); });
+document.getElementById("map-delete").addEventListener("click", deleteMyMap);
+myMapsReady = true;
+syncMyMapUI();
 
 // Click the floor to drop another of whatever you picked last.
 const raycaster = new THREE.Raycaster();
@@ -5539,6 +5651,28 @@ async function selftestV24() {
   if (props.includes(eb)) throw new Error("Delete didn't remove it");
   setEditMode(false);
   out.editMode = true;
+
+  // Your own map: move a pin, delete one, drop a ball, save; it comes back
+  // exactly like that after switching maps.
+  loadMap(0, false);
+  const mp = pins[0], gonePin = pins[1];
+  setPose(mp, { p: [2.2, mp.body.position.y, 1.1], q: [0, 0, 0, 1] });
+  removeEntries([gonePin]);
+  const mb = spawnItem("crate", { x: -2, z: 1.5 })[0];
+  setPose(mb, { p: [-2.1, 0.21, 1.6], q: [0, 0.3827, 0, 0.9239] });
+  const pinsBefore = pins.length;
+  const myIdx = saveMyMap("Test map");
+  loadMap(1, false);
+  loadMap(myIdx, false);
+  const back = pins.find((p) => p.base === 0);
+  const crate = props.find((e) => !e.couch && e.base == null);
+  if (!back || back.body.position.distanceTo(new CANNON.Vec3(2.2, back.body.position.y, 1.1)) > 0.01) throw new Error("a moved pin didn't come back where you put it");
+  if (pins.length !== pinsBefore) throw new Error(`deleted pin came back (${pins.length} pins, expected ${pinsBefore})`);
+  if (!crate || Math.hypot(crate.body.position.x + 2.1, crate.body.position.z - 1.6) > 0.01 || Math.abs(crate.body.quaternion.y - 0.3827) > 0.01) throw new Error("the dropped-in crate didn't come back where and how you left it");
+  if (!MAPS[myIdx].mine || MAPS[myIdx].label !== "Test map") throw new Error("saved map isn't in the M rotation");
+  deleteMyMap();
+  if (MAPS.some((m) => m.label === "Test map")) throw new Error("deleting the map didn't");
+  out.myMap = true;
 
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
