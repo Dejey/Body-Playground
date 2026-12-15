@@ -31,6 +31,7 @@ It needs internet: three.js, cannon-es, MediaPipe and PeerJS load from CDNs.
 | V | Voice: your avatar's mouth moves when you talk, and you can play with friends |
 | T | Talk on or off |
 | F | Facecam: the camera on your avatar's face |
+| G | First person: see out of your avatar's eyes. Pinch thumb and index finger on your right hand to look right, left hand to look left, both to look forward (arrow keys work too) |
 | P | Face paint: draw on your avatar's face (friends in your room see it) |
 | E / Shift+1–6 | Switch between the faces you've drawn (Normal, Happy, Sad, Angry, Wow, Silly) |
 | H | Hide the buttons |

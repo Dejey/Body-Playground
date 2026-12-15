@@ -48,14 +48,14 @@
   #stop-btn, #jump-btn { font-size: 12px; padding: 8px 14px; }
   #jump-btn.on { background: #39d98a; color: #0c2418; }
   #walk-btn.pinching { background: #39d98a; color: #0c2418; }
-  #insert-btn, #voice-btn, #stream-btn, #face-btn, #hide-btn, #paint-btn {
+  #insert-btn, #voice-btn, #stream-btn, #face-btn, #fp-btn, #hide-btn, #paint-btn {
     pointer-events: auto; cursor: pointer;
     background: #3a4362; color: white; border: none; border-radius: 8px;
     padding: 10px 16px; font-size: 14px; font-weight: 600;
     box-shadow: 0 2px 10px rgba(0,0,0,.35);
   }
-  #insert-btn:hover, #voice-btn:hover, #stream-btn:hover, #face-btn:hover, #hide-btn:hover, #paint-btn:hover { background: #4b5680; }
-  #face-btn.on { background: #39d98a; color: #0c2418; }
+  #insert-btn:hover, #voice-btn:hover, #stream-btn:hover, #face-btn:hover, #fp-btn:hover, #hide-btn:hover, #paint-btn:hover { background: #4b5680; }
+  #face-btn.on, #fp-btn.on { background: #39d98a; color: #0c2418; }
   #voice-btn.live { background: #39d98a; color: #0c2418; }
 
   #cam-wrap {
@@ -263,6 +263,7 @@
     <button id="voice-btn">Multiplayer (V)</button>
     <button id="stream-btn">Stream</button>
     <button id="face-btn">Facecam (F)</button>
+    <button id="fp-btn" title="Pinch your fingers to look around">First person (G)</button>
     <button id="paint-btn">Face paint (P)</button>
     <button id="hide-btn" title="H or Esc brings it back">Hide UI (H)</button>
     <button id="walk-btn">Walk: Free (W)</button>
@@ -387,7 +388,7 @@
 <script type="module">
 import * as THREE from "three";
 import * as CANNON from "cannon-es";
-import { PoseLandmarker, FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { PoseLandmarker, FaceLandmarker, HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
 // ---------------------------------------------------------------------------
 // DOM
@@ -594,7 +595,7 @@ function setGrid(c1, c2) {
 const params = new URLSearchParams(location.search);
 const STREAM_KEY = "bodyPlaygroundStream";
 const STREAM_BGS = ["scene", "green", "transparent"];
-const STREAM_CAMS = ["full", "follow", "close", "face"];
+const STREAM_CAMS = ["full", "follow", "close", "face", "first"];
 let streamBg = "scene";
 let streamCam = "full";
 try {
@@ -1389,6 +1390,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "h" || e.key === "H") setCleanView(!cleanView);
   else if (e.key === "l" || e.key === "L") setSkeletonShown(document.body.classList.contains("no-skel"));
   else if (e.key === "f" || e.key === "F") toggleFacecam();
+  else if (e.key === "g" || e.key === "G") toggleFirstPerson();
   else if (e.key === "p" || e.key === "P") toggleSidePanel("paint-panel");
   else if (e.key === "e" || e.key === "E") cycleExpression(e.shiftKey ? -1 : 1);
   else if (e.shiftKey && /^Digit[1-6]$/.test(e.code)) manualExpression(+e.code.slice(5) - 1);
@@ -1647,11 +1649,13 @@ document.getElementById("cam-hide").addEventListener("click", () => setSkeletonS
 document.getElementById("cam-show").addEventListener("click", () => setSkeletonShown(true));
 
 function drawCamOverlay(result) {
+  if (result && result.landmarks && result.landmarks[0]) firstP.noseX = result.landmarks[0][0].x;
   if (document.body.classList.contains("no-skel")) return;   // hidden: skip the drawing too
   camCtx.save();
   camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
   if (!result || !result.landmarks || !result.landmarks[0]) { camCtx.restore(); return; }
   const lm = result.landmarks[0];
+  firstP.noseX = lm[0].x;
   const w = camOverlay.width, h = camOverlay.height;
   camCtx.strokeStyle = "#4fe0ff";
   camCtx.lineWidth = 3;
@@ -3010,6 +3014,14 @@ function updateStreamCamera(dt) {
   if (streamCam === "full") {
     _camPos.copy(CAM_HOME.pos);
     _camTgt.copy(CAM_HOME.look);
+  } else if (streamCam === "first") {
+    // First person: your avatar's eyes. Your pinches turn the view (yaw);
+    // the head itself is hidden so you don't look out through it.
+    headMesh.getWorldPosition(_head);
+    const cy = Math.cos(firstP.yaw), sy = Math.sin(firstP.yaw), cp = Math.cos(firstP.pitch);
+    _camPos.set(_head.x + sy * 0.1, _head.y + 0.03, _head.z + cy * 0.1);
+    _camTgt.set(_camPos.x + sy * cp, _camPos.y + Math.sin(firstP.pitch), _camPos.z + cy * cp);
+    fov = 75;
   } else if (streamCam === "face") {
     // Facecam: your avatar's head and a little shoulder, straight on. It
     // follows the head itself, so crouching, jumping and walking stay framed.
@@ -3036,7 +3048,8 @@ function updateStreamCamera(dt) {
   // The close shots follow faster than the wide ones: there you fill the frame.
   // A big move (a jump) is followed at once; centimetre tracking wobble is
   // eased right out, so the view itself doesn't shake.
-  const tight = streamCam === "face" || streamCam === "close";
+  const tight = streamCam === "face" || streamCam === "close" || streamCam === "first";
+  firstPersonFrame(dt);
   const ease = (cur, tgt, isY) => cur + (tgt - cur) * (isY
     ? adaptK(dt, tgt - cur, 0.02, 0.12, tight ? 0.35 : 0.4, tight ? 0.04 : 0.08)
     : adaptK(dt, tgt - cur, 0.03, 0.15, 0.45, tight ? 0.12 : 0.2));
@@ -3581,6 +3594,7 @@ function syncStreamUI() {
   for (const b of document.querySelectorAll("#st-bg button")) b.classList.toggle("active", b.dataset.v === streamBg);
   for (const b of document.querySelectorAll("#st-cam button")) b.classList.toggle("active", b.dataset.v === streamCam);
   document.getElementById("face-btn").classList.toggle("on", streamCam === "face");
+  document.getElementById("fp-btn").classList.toggle("on", streamCam === "first");
 }
 syncStreamUI();
 
@@ -3592,6 +3606,96 @@ function toggleFacecam(persist = true) {
   else { camBeforeFace = streamCam; setStreamCam("face", persist); }
 }
 document.getElementById("face-btn").addEventListener("click", () => toggleFacecam());
+
+// ---------------------------------------------------------------------------
+// First person (G): look out of your avatar's eyes. Pinch thumb and index
+// finger on your RIGHT hand to turn right, LEFT hand to turn left, both to
+// face forward again. The arrow keys turn too. A hand model (separate from
+// the body model) loads the first time you use it.
+const firstP = { yaw: 0, pitch: -0.15, lm: null, loading: false, failed: false, lastMs: 0,
+                 pinch: { left: false, right: false }, both: 0, noseX: 0.5, keys: { left: false, right: false } };
+const FP_TURN = 1.6;          // rad/s while pinching (~90°/s)
+const PINCH_ON = 0.32, PINCH_OFF = 0.48;   // thumb-index gap / hand size
+let camBeforeFirst = "full";
+function toggleFirstPerson(persist = true) {
+  if (streamCam === "first") setStreamCam(camBeforeFirst, persist);
+  else {
+    camBeforeFirst = streamCam === "first" ? "full" : streamCam;
+    firstP.yaw = 0;
+    setStreamCam("first", persist);
+    ensureHandModel();
+    showToast("First person: pinch right fingers to look right, left to look left");
+  }
+}
+document.getElementById("fp-btn").addEventListener("click", (e) => { e.currentTarget.blur(); toggleFirstPerson(); });
+for (const [type, on] of [["keydown", true], ["keyup", false]]) {
+  window.addEventListener(type, (e) => {
+    if (e.key === "ArrowLeft") firstP.keys.left = on;
+    else if (e.key === "ArrowRight") firstP.keys.right = on;
+  });
+}
+
+async function ensureHandModel() {
+  if (firstP.lm || firstP.loading || firstP.failed) return firstP.lm;
+  firstP.loading = true;
+  try {
+    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    firstP.lm = await HandLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: "GPU",
+      },
+      runningMode: "VIDEO",
+      numHands: 2,
+    });
+  } catch (e) {
+    firstP.failed = true;
+    console.warn("Hand tracking unavailable:", e);
+  }
+  firstP.loading = false;
+  return firstP.lm;
+}
+
+// Which of YOUR hands each pinch is: in the raw (unmirrored) camera picture
+// your right hand is on the left of your nose.
+function readPinches(result) {
+  const now = { left: false, right: false };
+  const hands = (result && result.landmarks) || [];
+  for (const h of hands) {
+    const size = Math.hypot(h[0].x - h[9].x, h[0].y - h[9].y);
+    if (size < 0.02) continue;
+    const gap = Math.hypot(h[4].x - h[8].x, h[4].y - h[8].y) / size;
+    const side = h[0].x < firstP.noseX ? "right" : "left";
+    const was = firstP.pinch[side];
+    now[side] = now[side] || (was ? gap < PINCH_OFF : gap < PINCH_ON);
+  }
+  firstP.pinch = now;
+}
+
+function tickHands(now) {
+  if (streamCam !== "first" || !firstP.lm || video.readyState < 2) return;
+  if (now - firstP.lastMs < 60) return;
+  firstP.lastMs = now;
+  try { readPinches(firstP.lm.detectForVideo(video, now)); } catch (e) { /* skip a frame */ }
+}
+
+// Called every frame from the stream camera.
+function firstPersonFrame(dt) {
+  const first = streamCam === "first";
+  headMesh.visible = !first;
+  // Mirror the picture, like the rest of the game: your right hand on the right.
+  gameCanvas.style.transform = first ? "scaleX(-1)" : "";
+  if (!first) return;
+  const { pinch, keys } = firstP;
+  if (pinch.left && pinch.right) {
+    firstP.both += dt;
+    if (firstP.both > 0.25) firstP.yaw *= 1 - kOf(dt, 0.15);   // both: back to forward
+  } else {
+    firstP.both = 0;
+    const turn = (pinch.right || keys.right ? 1 : 0) - (pinch.left || keys.left ? 1 : 0);
+    firstP.yaw += turn * FP_TURN * dt;
+  }
+}
 document.getElementById("hide-btn").addEventListener("click", (e) => { e.currentTarget.blur(); setCleanView(true); });
 
 // ---------------------------------------------------------------------------
@@ -4495,6 +4599,7 @@ function animate() {
   // Run the face model on frames with no new body reading, so the body
   // tracker keeps its full update rate.
   if (!posedThisFrame || performance.now() - auto.lastMs > 90) tickAutoFaces(performance.now());
+  if (!posedThisFrame || performance.now() - firstP.lastMs > 120) tickHands(performance.now());
 
   // Only on frames with a fresh pose: re-snapping the kinematic bodies to the
   // same stale positions at render rate made them oscillate around their
@@ -4920,6 +5025,33 @@ async function selftestV24() {
   if (!skelHidden || getComputedStyle(document.getElementById("cam-wrap")).display === "none") throw new Error("skeleton preview didn't hide and come back");
   out.skeletonToggle = true;
 
+  // First person: camera at the head, head hidden; right pinch turns right
+  // (+x, shown on the right of the mirrored picture), left back, both re-centre.
+  const camWas = streamCam;
+  setStreamCam("first", false);
+  firstP.yaw = 0;
+  for (let i = 0; i < 60; i++) updateStreamCamera(1 / 60);
+  headMesh.getWorldPosition(_head);
+  const eyeGap = camera.position.distanceTo(_head);
+  if (eyeGap > 0.25 || headMesh.visible) throw new Error(`first person camera ${eyeGap.toFixed(2)} m from the head, head visible: ${headMesh.visible}`);
+  const mk = (cx, pinched) => { const h = Array.from({ length: 21 }, () => ({ x: cx, y: 0.5 })); h[9] = { x: cx, y: 0.4 }; h[4] = { x: cx + 0.02, y: 0.45 }; h[8] = { x: cx + (pinched ? 0.025 : 0.08), y: 0.45 }; return h; };
+  firstP.noseX = 0.5;
+  readPinches({ landmarks: [mk(0.3, true), mk(0.7, false)] });
+  for (let i = 0; i < 30; i++) updateStreamCamera(1 / 60);
+  const yawR = firstP.yaw;
+  readPinches({ landmarks: [mk(0.3, true), mk(0.7, true)] });
+  for (let i = 0; i < 90; i++) updateStreamCamera(1 / 60);
+  const yawBoth = firstP.yaw;
+  readPinches({ landmarks: [mk(0.3, false), mk(0.7, true)] });
+  for (let i = 0; i < 30; i++) updateStreamCamera(1 / 60);
+  const yawL = firstP.yaw;
+  readPinches({ landmarks: [] });
+  setStreamCam(camWas, false);
+  updateStreamCamera(1 / 60);
+  if (!(yawR > 0.5 && Math.abs(yawBoth) < 0.15 && yawL < -0.5)) throw new Error(`pinch turning wrong: right ${yawR.toFixed(2)}, both ${yawBoth.toFixed(2)}, left ${yawL.toFixed(2)}`);
+  if (!headMesh.visible || gameCanvas.style.transform) throw new Error("leaving first person didn't restore the head / picture");
+  out.firstPerson = { eyeGapM: +eyeGap.toFixed(2), yawRight: +yawR.toFixed(2), yawLeft: +yawL.toFixed(2) };
+
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
   const savedLook = { ...look };
@@ -5244,6 +5376,7 @@ if (params.has("demo")) {
       wow: { jaw: 0.7, browUp: 0.9, browIn: 0.5 }, wink: { blinkL: 1, smile: 0.6 },
       rest: { jaw: 0.18, smile: 0.08 }, talk: { jaw: 0.45 },
     }[params.get("expr")];
+    if (params.has("yaw")) firstP.yaw = +params.get("yaw") || 0;
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
     let t = 0;
