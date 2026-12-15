@@ -1519,11 +1519,29 @@ let haveTracking = false;
 let lostFrames = 0;
 let headYaw = 0;   // which way your face points, from your shoulder line
 
+// Point a tube along dir without spinning it around its own length. Turning
+// straight from "up" to a direction that is nearly "down" (a torso, a leg, a
+// hanging arm) has no well-defined spin, so 1 cm of noise could twist the
+// tube by up to 180° — on 8-sided tubes that shows as flicker. Instead turn
+// from where it pointed last frame: a small change is always a small turn.
+const _dq = new THREE.Quaternion();
+function steadyAlign(state, dir, out) {
+  if (!state.q) {
+    state.q = new THREE.Quaternion().setFromUnitVectors(YAXIS, dir);
+    state.dir = dir.clone();
+  } else {
+    _dq.setFromUnitVectors(state.dir, dir);
+    state.q.premultiply(_dq).normalize();
+    state.dir.copy(dir);
+  }
+  return out.copy(state.q);
+}
+
 function placeCapsuleLimb(limb, posA, posB, dt, updateVel) {
   const length = Math.max(posA.distanceTo(posB), 0.05);
   _mid.copy(posA).add(posB).multiplyScalar(0.5);
   _dir.copy(posB).sub(posA).normalize();
-  _quat.setFromUnitVectors(YAXIS, _dir);
+  steadyAlign(limb.align || (limb.align = {}), _dir, _quat);
 
   limb.mesh.position.copy(_mid);
   limb.mesh.quaternion.copy(_quat);
@@ -4761,7 +4779,7 @@ function placeCapsuleMesh(mesh, a, b) {
   const length = Math.max(a.distanceTo(b), 0.05);
   _mid.copy(a).add(b).multiplyScalar(0.5);
   _dir.copy(b).sub(a).normalize();
-  _quat.setFromUnitVectors(YAXIS, _dir);
+  steadyAlign(mesh.userData.align || (mesh.userData.align = {}), _dir, _quat);
   mesh.position.copy(_mid);
   mesh.quaternion.copy(_quat);
   mesh.scale.set(1, length / 0.3, 1);
@@ -5473,6 +5491,19 @@ async function selftestV24() {
   const lean = (w, t) => { const d = 0.1 * Math.sin(2 * Math.PI * 1.5 * t); for (let j = 0; j <= L.R_PINKY; j++) w[j].x += d; };
   lean.read = () => -smoothed[L.L_SHOULDER].x;
   const waveAmp = ampOf(wave) / 0.3, leanAmp = ampOf(lean) / 0.1;
+  // Standing still with ±1 cm of tracking noise on shoulders and hips: the
+  // torso barely wobbles.
+  T.reset(); T.step(60, 0);
+  const torsoMesh = limbs.find((l) => l.seg.name === "torso").mesh;
+  const tq0 = torsoMesh.quaternion.clone(), tp0 = torsoMesh.position.clone();
+  let torsoWobble = 0, torsoShift = 0;
+  for (let i = 0; i < 60; i++) {
+    T.step(1, 0, (w) => { for (const j of [L.L_SHOULDER, L.R_SHOULDER, L.L_HIP, L.R_HIP]) { w[j].x += 0.01 * Math.sin(i * 2.9 + j); w[j].y += 0.01 * Math.cos(i * 3.7 + j * 2); w[j].z += 0.01 * Math.sin(i * 1.9 + j * 3); } });
+    torsoWobble = Math.max(torsoWobble, torsoMesh.quaternion.angleTo(tq0) * 180 / Math.PI);
+    torsoShift = Math.max(torsoShift, torsoMesh.position.distanceTo(tp0));
+  }
+  out.torsoStill = { wobbleDeg: +torsoWobble.toFixed(2), shiftMm: +(torsoShift * 1000).toFixed(1) };
+  if (torsoWobble > 3) throw new Error(`a still torso wobbled ${torsoWobble.toFixed(1)}° from 1 cm of tracking noise`);
   out.bigMoves = { armWave: +waveAmp.toFixed(2), shoulderLean: +leanAmp.toFixed(2) };
   if (waveAmp < 0.75 || leanAmp < 0.75) throw new Error(`fast moves came through small: arms ${Math.round(waveAmp * 100)}%, shoulders ${Math.round(leanAmp * 100)}%`);
 
