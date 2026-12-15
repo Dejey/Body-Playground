@@ -370,7 +370,12 @@
 <div id="stream-panel" class="side-panel">
   <div class="cp-head"><span>Stream / Webcam</span><button class="sp-close" data-close="stream-panel" title="Close">&#10005;</button></div>
   <div class="cp-label">Background</div>
-  <div class="seg" id="st-bg"><button data-v="scene">Scene</button><button data-v="green">Green</button><button data-v="transparent">Clear</button></div>
+  <div class="seg" id="st-bg"><button data-v="scene">Scene</button><button data-v="green">Green</button><button data-v="transparent">Clear</button><button data-v="image">Picture</button></div>
+  <div id="st-img-row" style="display:none">
+    <label class="sp-btn" for="st-img-file" id="st-img-pick">Choose a picture&hellip;</label>
+    <input type="file" id="st-img-file" accept="image/*" hidden />
+    <div class="cp-hint">Fills the view behind you, cropped to fit. OBS browser sources keep their own copy of settings, so for OBS use a window capture.</div>
+  </div>
   <div class="cp-label">Camera</div>
   <div class="seg" id="st-cam"><button data-v="full">Room</button><button data-v="follow">Follow</button><button data-v="close">Close-up</button><button data-v="face">Face</button></div>
   <button class="sp-btn primary" id="st-clean">Hide all buttons (H)</button>
@@ -572,6 +577,7 @@ window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (typeof fitBgImage === "function") fitBgImage();
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
 
@@ -613,7 +619,7 @@ function setGrid(c1, c2) {
 // ---------------------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const STREAM_KEY = "bodyPlaygroundStream";
-const STREAM_BGS = ["scene", "green", "transparent"];
+const STREAM_BGS = ["scene", "green", "transparent", "image"];
 const STREAM_CAMS = ["full", "follow", "close", "face", "first"];
 let streamBg = "scene";
 let streamCam = "full";
@@ -638,6 +644,51 @@ const floorStdMat = floorMesh.material;
 // a green or see-through stream still shows things resting on a floor.
 const floorShadowMat = new THREE.ShadowMaterial({ opacity: 0.32 });
 
+// Your own background picture for streaming: kept in this browser (shrunk to
+// at most 1920 px so it fits), drawn behind everything and cropped to cover
+// the view like a wallpaper.
+const BG_IMG_KEY = "bodyPlaygroundStreamBgImage";
+const bgImage = { tex: null, w: 1, h: 1 };
+function fitBgImage() {
+  const t = bgImage.tex;
+  if (!t) return;
+  const view = window.innerWidth / window.innerHeight, img = bgImage.w / bgImage.h;
+  if (img > view) { t.repeat.set(view / img, 1); t.offset.set((1 - view / img) / 2, 0); }
+  else { t.repeat.set(1, img / view); t.offset.set(0, (1 - img / view) / 2); }
+}
+function useBgImage(dataUrl, persist) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      if (bgImage.tex) bgImage.tex.dispose();
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      Object.assign(bgImage, { tex, w: c.width, h: c.height });
+      if (persist) {
+        let data = c.toDataURL("image/jpeg", 0.85);
+        try { localStorage.setItem(BG_IMG_KEY, data); }
+        catch (e) {   // too big for the browser's storage: try smaller
+          try { data = c.toDataURL("image/jpeg", 0.6); localStorage.setItem(BG_IMG_KEY, data); }
+          catch (e2) { showToast("Picture is on, but too big to remember after a reload"); }
+        }
+      }
+      applySceneLook();
+      resolve(true);
+    };
+    img.onerror = () => { showToast("Couldn't open that picture"); resolve(false); };
+    img.src = dataUrl;
+  });
+}
+try {
+  const saved = localStorage.getItem(BG_IMG_KEY);
+  if (saved && /^data:image\/(jpeg|png|webp);base64,/.test(saved)) useBgImage(saved, false);
+} catch (e) { /* private mode */ }
+
 function applySceneLook() {
   if (streamBg === "scene") {
     scene.background = sceneBgColor.set(mapLook.bg);
@@ -647,7 +698,8 @@ function applySceneLook() {
     floorMesh.material = floorStdMat;
     gridHelper.visible = true;
   } else {
-    scene.background = streamBg === "green" ? greenBg : null;
+    scene.background = streamBg === "green" ? greenBg : streamBg === "image" ? (bgImage.tex || greenBg.clone().set(0x121622)) : null;
+    if (streamBg === "image") fitBgImage();
     scene.fog = null;   // fog would tint distant things toward a colour that is not there
     floorMesh.material = floorShadowMat;
     gridHelper.visible = false;
@@ -4037,7 +4089,18 @@ document.getElementById("insert-btn").addEventListener("click", () => toggleSide
 document.getElementById("voice-btn").addEventListener("click", () => toggleSidePanel("voice-panel"));
 document.getElementById("stream-btn").addEventListener("click", () => toggleSidePanel("stream-panel"));
 
-for (const b of document.querySelectorAll("#st-bg button")) b.addEventListener("click", () => setStreamBg(b.dataset.v));
+for (const b of document.querySelectorAll("#st-bg button")) b.addEventListener("click", () => {
+  setStreamBg(b.dataset.v);
+  if (b.dataset.v === "image" && !bgImage.tex) document.getElementById("st-img-file").click();
+});
+document.getElementById("st-img-file").addEventListener("change", (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f || !f.type.startsWith("image/")) return;
+  const r = new FileReader();
+  r.onload = async () => { if (await useBgImage(r.result, true)) { setStreamBg("image"); syncStreamUI(); } };
+  r.readAsDataURL(f);
+});
 for (const b of document.querySelectorAll("#st-cam button")) b.addEventListener("click", () => setStreamCam(b.dataset.v));
 document.getElementById("st-clean").addEventListener("click", () => setCleanView(true));
 document.getElementById("st-copy").addEventListener("click", async () => {
@@ -4050,6 +4113,8 @@ document.getElementById("st-copy").addEventListener("click", async () => {
 });
 function syncStreamUI() {
   for (const b of document.querySelectorAll("#st-bg button")) b.classList.toggle("active", b.dataset.v === streamBg);
+  document.getElementById("st-img-row").style.display = streamBg === "image" ? "" : "none";
+  document.getElementById("st-img-pick").textContent = bgImage.tex ? "Change picture…" : "Choose a picture…";
   for (const b of document.querySelectorAll("#st-cam button")) b.classList.toggle("active", b.dataset.v === streamCam);
   document.getElementById("face-btn").classList.toggle("on", streamCam === "face");
   document.getElementById("fp-btn").classList.toggle("on", streamCam === "first");
@@ -5724,6 +5789,22 @@ async function selftestV24() {
   if (MAPS.some((m) => m.label === "Test map")) throw new Error("deleting the map didn't");
   out.myMap = true;
 
+  // Picture background: an uploaded image becomes the scene background,
+  // cropped to cover, and comes back after a reload.
+  {
+    const c = document.createElement("canvas"); c.width = 400; c.height = 100;
+    const g2 = c.getContext("2d"); g2.fillStyle = "#ff0080"; g2.fillRect(0, 0, 400, 100);
+    const ok = await useBgImage(c.toDataURL("image/png"), true);
+    setStreamBg("image", false);
+    if (!ok || scene.background !== bgImage.tex) throw new Error("the picture didn't become the background");
+    const view = window.innerWidth / window.innerHeight;
+    if (view < 4 && Math.abs(bgImage.tex.repeat.x - view / 4) > 0.01) throw new Error("the picture isn't cropped to fit the view");
+    if (!/^data:image\/jpeg/.test(localStorage.getItem(BG_IMG_KEY) || "")) throw new Error("the picture isn't remembered");
+    setStreamBg("scene", false);
+    localStorage.removeItem(BG_IMG_KEY);
+    out.bgPicture = true;
+  }
+
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
   const savedLook = { ...look };
@@ -6062,6 +6143,14 @@ if (params.has("demo")) {
     }
     if (params.has("solo")) setInterval(() => { headMesh.visible = false; for (const l of limbs) l.mesh.visible = false; for (const h of hands) h.mesh.visible = false; }, 30);
     if (params.has("edit")) { setEditMode(true); editSelect(pins[pins.length - 1]); }
+    if (params.has("bgtest")) {
+      const c = document.createElement("canvas"); c.width = 1600; c.height = 900;
+      const g2 = c.getContext("2d"), gr = g2.createLinearGradient(0, 0, 1600, 900);
+      gr.addColorStop(0, "#ff6a3d"); gr.addColorStop(0.5, "#9b3dff"); gr.addColorStop(1, "#1fb6ff");
+      g2.fillStyle = gr; g2.fillRect(0, 0, 1600, 900);
+      g2.fillStyle = "#fff"; g2.font = "bold 120px sans-serif"; g2.fillText("MY STREAM", 480, 200);
+      useBgImage(c.toDataURL("image/png"), false).then(() => setStreamBg("image", false));
+    }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
