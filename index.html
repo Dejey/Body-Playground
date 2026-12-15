@@ -295,6 +295,7 @@
   <div class="cp-row" style="gap:6px"><button class="sp-btn" id="fp-erase" style="margin-top:0">Eraser</button><button class="sp-btn" id="fp-undo" style="margin-top:0">Undo</button><button class="sp-btn" id="fp-clear" style="margin-top:0">Clear</button></div>
   <label class="fp-check"><input type="checkbox" id="fp-plain" /> Hide the normal eyes &amp; mouth on this face</label>
   <label class="fp-check"><input type="checkbox" id="fp-auto" /> Copy my real face: smiles, blinks, eyebrows &mdash; and switch to my drawn faces</label>
+  <label class="fp-check" style="gap:8px">Sensitivity <input type="range" id="fp-sens" min="1" max="10" step="1" style="flex:1" /> <span id="fp-sens-val"></span></label>
   <div class="cp-hint" id="fp-auto-status" style="margin-top:4px"></div>
   <div class="cp-hint">Switch faces while you play: <b>E</b> for the next one, or <b>Shift + 1&ndash;6</b>. Friends in your multiplayer room see it too.</div>
 </div>
@@ -479,6 +480,10 @@ const JUMP_LEAD_BALLISTIC = 0.5 * 9.81 * JUMP_LEAD * JUMP_LEAD;
 const JUMP_LEAD_GROUND_VEL = 1.2;   // m/s; grounded lead needs launch speed
 const JUMP_LEAD_VEL_MAX = 3.5;      // m/s; a glitch spike must not catapult it
 const kOf = (dt, tau) => 1 - Math.exp(-dt / tau);   // dt-true EMA gain
+// Calm for small changes, quick for big ones: tracking noise is small and
+// jittery, real moves (a jump, a head turn, a grin) are big.
+const adaptK = (dt, change, small, big, slow, fast) =>
+  kOf(dt, slow + (fast - slow) * Math.min(Math.max((Math.abs(change) - small) / (big - small), 0), 1));
 let jumpsEnabled = false;
 try { jumpsEnabled = localStorage.getItem(JUMP_KEY) === "1"; } catch (e) { /* private mode */ }
 let pinching = false;
@@ -1569,7 +1574,9 @@ function updateAvatarFromLandmarks(lm, dt, updateVel) {
   }
   // The head itself turns now; face and hat ride on it.
   if (!headQuat(lm, _hQ)) _hQ.setFromAxisAngle(YAXIS, headYaw);
-  headMesh.quaternion.slerp(_hQ, updateVel ? kOf(dt, 0.06) : 1);
+  // Ears and nose are noisy: small wobbles ease out, real turns come through fast.
+  const headErr = headMesh.quaternion.angleTo(_hQ) * 180 / Math.PI;
+  headMesh.quaternion.slerp(_hQ, updateVel ? adaptK(dt, headErr, 2, 12, 0.25, 0.05) : 1);
   if (hatGroup) hatGroup.rotation.y = 0;
   if (localFace) localFace.group.rotation.y = 0;
 }
@@ -2806,9 +2813,12 @@ function buildFace() {
 function animateFace(face, level, dt, expr) {
   // Your real expression, when the face model can see you; eased so its
   // ~15 readings a second turn into smooth movement.
-  const ke = kOf(dt, 0.07);
   const ex = face.ex;
-  for (const key of EXPR_KEYS) ex[key] += ke * ((expr ? expr[key] || 0 : 0) - ex[key]);
+  for (const key of EXPR_KEYS) {
+    // Twitches in the readings ease out; a real blink or grin snaps in.
+    const d = (expr ? expr[key] || 0 : 0) - ex[key];
+    ex[key] += d * adaptK(dt, d, 0.06, 0.3, key.startsWith("blink") ? 0.08 : 0.18, 0.04);
+  }
   // The mouth opens for your voice or your jaw, whichever is more.
   level = Math.max(level, clampTo((ex.jaw - 0.08) * 1.7, 0, 1));
   // Opens fast and closes a touch slower — the way a jaw actually moves.
@@ -2997,14 +3007,14 @@ function updateStreamCamera(dt) {
   // Up and down is caught almost at once — a jump has to stay in shot — while
   // sideways and depth drift is eased, so small sways don't shake the view.
   // The close shots follow faster than the wide ones: there you fill the frame.
+  // A big move (a jump) is followed at once; centimetre tracking wobble is
+  // eased right out, so the view itself doesn't shake.
   const tight = streamCam === "face" || streamCam === "close";
-  const kXZ = kOf(dt, tight ? 0.15 : 0.25), kY = kOf(dt, tight ? 0.045 : 0.09);
-  camera.position.x += (_camPos.x - camera.position.x) * kXZ;
-  camera.position.z += (_camPos.z - camera.position.z) * kXZ;
-  camera.position.y += (_camPos.y - camera.position.y) * kY;
-  camLook.x += (_camTgt.x - camLook.x) * kXZ;
-  camLook.z += (_camTgt.z - camLook.z) * kXZ;
-  camLook.y += (_camTgt.y - camLook.y) * kY;
+  const ease = (cur, tgt, isY) => cur + (tgt - cur) * (isY
+    ? adaptK(dt, tgt - cur, 0.02, 0.12, tight ? 0.35 : 0.4, tight ? 0.04 : 0.08)
+    : adaptK(dt, tgt - cur, 0.03, 0.15, 0.45, tight ? 0.12 : 0.2));
+  camera.position.set(ease(camera.position.x, _camPos.x), ease(camera.position.y, _camPos.y, true), ease(camera.position.z, _camPos.z));
+  camLook.set(ease(camLook.x, _camTgt.x), ease(camLook.y, _camTgt.y, true), ease(camLook.z, _camTgt.z));
   const k = kOf(dt, 0.3);   // zoom eases as before
   camera.lookAt(camLook);
   if (Math.abs(camera.fov - fov) > 0.01) {
@@ -3747,7 +3757,11 @@ setExpression(faceActive, false);
 // tracking keeps its speed. A new expression has to hold for a moment before
 // the face changes, so blinks and talking don't make it flicker.
 const AUTO_KEY = "bodyPlaygroundAutoFaces";
-const EXPR_ON = 0.42;     // score an expression needs to count
+const EXPR_ON = 0.3;      // score an expression needs to count (at sensitivity 5)
+const SENS_KEY = "bodyPlaygroundFaceSens";
+let exprSens = 6;         // 1-10: how little of an expression it takes
+try { const v = +localStorage.getItem(SENS_KEY); if (v >= 1 && v <= 10) exprSens = v; } catch (e) { /* private mode */ }
+const sensGain = () => Math.pow(1.18, exprSens - 5);   // each step ~18% easier
 const EXPR_HOLD = 0.3;    // s it has to last before the face switches
 const FACE_EVERY_MS = 66;
 const auto = { rest: {}, on: true, lm: null, loading: false, failed: false, lastMs: 0, cand: 0, candT: 0, manualUntil: 0, scores: null, statusT: 0 };
@@ -3772,7 +3786,7 @@ function expressionScores(bs) {
     Math.max(g("browInnerUp") * 0.95, frown * 2.2 * clampTo(1 - browDown * 2.5, 0, 1)) * (1 - smile) * (1 - jaw * 0.5),
     // Angry: lowered, furrowed brows — the camera reads these weakly, so a
     // little counts — strengthened by a frown or narrowed eyes.
-    Math.max(browDown * 1.8, browDown * 1.2 + frown * 1.6 + avg("eyeSquintLeft", "eyeSquintRight") * 0.4) * (1 - smile),
+    Math.max(browDown * 2.2, browDown * 1.5 + frown * 1.8 + avg("eyeSquintLeft", "eyeSquintRight") * 0.5) * (1 - smile),
     Math.min(jaw * 1.4, Math.max(browUp, wide) * 1.6),                   // Wow: mouth AND eyes/brows open
     Math.max(g("mouthPucker"), g("cheekPuff"), wink > 0.5 ? wink : 0),   // Silly: pout, puffed cheeks, wink
   ];
@@ -3781,7 +3795,8 @@ function expressionScores(bs) {
 // The strongest expression you've drawn a face for; Normal if none is clear.
 function pickExpression(scores) {
   let best = 0, bestScore = EXPR_ON;
-  for (let i = 1; i < scores.length; i++) if (faceReady(i) && scores[i] > bestScore) { best = i; bestScore = scores[i]; }
+  const gain = sensGain();
+  for (let i = 1; i < scores.length; i++) if (faceReady(i) && scores[i] * gain > bestScore) { best = i; bestScore = scores[i] * gain; }
   return best;
 }
 
@@ -3849,8 +3864,9 @@ function tickAutoFaces(now) {
   // ~30 s) and measure expressions from there, so small real ones count.
   for (const name in bs) {
     const v = bs[name], b = auto.rest[name];
-    auto.rest[name] = b === undefined ? v : b + (v - b) * (v < b ? 0.25 : 0.0025);
-    bs[name] = clampTo((v - auto.rest[name]) / Math.max(1 - auto.rest[name], 0.2), 0, 1);
+    auto.rest[name] = b === undefined ? v : b + (v - b) * (v < b ? 0.1 : 0.0008);
+    // Take off only half your resting level: all of it made real expressions too weak.
+    bs[name] = clampTo(v - auto.rest[name] * 0.5, 0, 1);
   }
   auto.expr = exprFromBlendshapes(bs);
   auto.exprAt = now;
@@ -3873,7 +3889,7 @@ function syncAutoUI() {
     else if (!EXPRESSIONS.some((_, i) => i > 0 && faceReady(i))) text = "Copying your face. Draw a Happy, Sad… face too and it'll switch to it.";
     else {
       let raw = 0, rawScore = EXPR_ON;
-      for (let i = 1; i < auto.scores.length; i++) if (auto.scores[i] > rawScore) { raw = i; rawScore = auto.scores[i]; }
+      for (let i = 1; i < auto.scores.length; i++) if (auto.scores[i] * sensGain() > rawScore) { raw = i; rawScore = auto.scores[i] * sensGain(); }
       text = raw && !faceReady(raw)
         ? `Reading: ${EXPRESSIONS[raw]} — draw a face on the ${EXPRESSIONS[raw]} tab to use it.`
         : `Copying your face. Reading: ${EXPRESSIONS[pickExpression(auto.scores)]}`;
@@ -3881,6 +3897,12 @@ function syncAutoUI() {
   }
   fpAutoStatus.textContent = text;
 }
+const fpSens = document.getElementById("fp-sens"), fpSensVal = document.getElementById("fp-sens-val");
+fpSens.value = exprSens; fpSensVal.textContent = exprSens;
+fpSens.addEventListener("input", () => {
+  exprSens = +fpSens.value; fpSensVal.textContent = exprSens;
+  try { localStorage.setItem(SENS_KEY, String(exprSens)); } catch (e) { /* private mode */ }
+});
 fpAuto.addEventListener("change", () => {
   auto.on = fpAuto.checked;
   try { localStorage.setItem(AUTO_KEY, auto.on ? "1" : "0"); } catch (e) { /* private mode */ }
@@ -4441,7 +4463,9 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 1 / 30);
 
   const posedThisFrame = detectFrame(performance.now());
-  tickAutoFaces(performance.now());
+  // Run the face model on frames with no new body reading, so the body
+  // tracker keeps its full update rate.
+  if (!posedThisFrame || performance.now() - auto.lastMs > 200) tickAutoFaces(performance.now());
 
   // Only on frames with a fresh pose: re-snapping the kinematic bodies to the
   // same stale positions at render rate made them oscillate around their
@@ -4766,10 +4790,20 @@ async function selftestV24() {
   const upV = new THREE.Vector3(0, 1, 0).applyQuaternion(headMesh.quaternion);
   if (upV.y < 0.9) throw new Error(`head upside down with the ears swapped (up.y ${upV.y.toFixed(2)})`);
   T.step(20, 0);
-  T.step(20, 0, turnHead(35, 0));
+  T.step(30, 0, turnHead(35, 0));
   const headTurned = headAngles();
-  T.step(20, 0, turnHead(0, 25));
+  T.step(30, 0, turnHead(0, 25));
   const headNodded = headAngles();
+  T.step(20, 0);
+  const steady = headAngles();
+  let headTwitch = 0;
+  for (let i = 0; i < 40; i++) {
+    T.step(1, 0, (w) => { for (const j of HEADPTS) { w[j].x += 0.01 * Math.sin(i * 3.1 + j); w[j].y += 0.01 * Math.cos(i * 2.3 + j * 2); w[j].z += 0.01 * Math.sin(i * 1.7 + j * 3); } });
+    const a = headAngles();
+    headTwitch = Math.max(headTwitch, Math.abs(a.yaw - steady.yaw), Math.abs(a.pitch - steady.pitch));
+  }
+  if (headTwitch > 4) throw new Error(`head twitched ${headTwitch.toFixed(1)}° from tracking noise`);
+  out.headTwitchDeg = +headTwitch.toFixed(1);
   if (Math.abs(headTurned.yaw) < 28) throw new Error(`head turn of 35° showed as ${headTurned.yaw.toFixed(1)}°`);
   if (Math.abs(headNodded.pitch - headRest.pitch) < 18) throw new Error(`head nod of 25° showed as ${(headNodded.pitch - headRest.pitch).toFixed(1)}°`);
 
@@ -4919,6 +4953,18 @@ async function selftestV24() {
   headMesh.position.y -= 0.4;
   if (caught < 0.8) throw new Error(`facecam only followed ${Math.round(caught * 100)}% of a jump after 0.1 s`);
   out.jumpFollow = +caught.toFixed(2);
+  for (let i = 0; i < 180; i++) updateStreamCamera(1 / 60);   // settle after the jump
+  const camStart = camera.position.clone();
+  let camShake = 0;
+  const hy0 = headMesh.position.y;
+  for (let i = 0; i < 120; i++) {
+    headMesh.position.y = hy0 + 0.012 * Math.sin(i * 2.7) * Math.cos(i * 1.3);
+    updateStreamCamera(1 / 60);
+    camShake = Math.max(camShake, camera.position.distanceTo(camStart));
+  }
+  headMesh.position.y = hy0;
+  if (camShake > 0.006) throw new Error(`facecam shook ${(camShake * 1000).toFixed(1)} mm from 1 cm head noise`);
+  out.facecamShakeMm = +(camShake * 1000).toFixed(1);
   out.facecam = { distM: +faceDist.toFixed(2), headOnScreen: [+onScreen.x.toFixed(2), +onScreen.y.toFixed(2)] };
   toggleFacecam(false);
   if (streamCam !== "follow") throw new Error(`turning the facecam off went to ${streamCam}, not back to follow`);
@@ -5006,6 +5052,13 @@ async function selftestV24() {
   if (pickExpression(expressionScores(madFace)) !== 3) throw new Error(`a frown with lowered brows didn't read as Angry (${expressionScores(madFace).map((v) => v.toFixed(2))})`);
   const pout = { mouthFrownLeft: 0.3, mouthFrownRight: 0.3 };
   if (pickExpression(expressionScores(pout)) !== 2) throw new Error("a frowning mouth with relaxed brows didn't read as Sad");
+  for (const [name, idx, bs] of [["mild mad", 3, { browDownLeft: 0.16, browDownRight: 0.15, mouthFrownLeft: 0.05 }],
+                                  ["mild smile", 1, { mouthSmileLeft: 0.3, mouthSmileRight: 0.28 }],
+                                  ["mild sad", 2, { browInnerUp: 0.3 }]]) {
+    const sc = expressionScores(bs).map((v) => v * sensGain());
+    if (!(sc[idx] > EXPR_ON && sc.every((v, i) => i === idx || v < sc[idx]))) throw new Error(`a ${name} face didn't trigger (${expressionScores(bs).map((v) => v.toFixed(2))})`);
+  }
+  if (expressionScores({ mouthSmileLeft: 0.08, browDownLeft: 0.04 }).some((v) => v * sensGain() > EXPR_ON)) throw new Error("a relaxed face triggered an expression");
   const talking = { jawOpen: 0.6 };
   if (pickExpression(expressionScores(talking)) !== 0) throw new Error("just talking read as an expression");
   // The avatar's own face copies yours: smile, frown, wink, brows.
