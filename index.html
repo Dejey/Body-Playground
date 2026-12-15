@@ -2803,7 +2803,7 @@ function setFacePlain(face, plain) {
 
 // What the face model reads off your real face, 0-1 each. Your left eye is
 // the avatar's left eye (it faces you, like a person would).
-const EXPR_KEYS = ["smile", "frown", "jaw", "blinkL", "blinkR", "browIn", "browDown", "browUp"];
+const EXPR_KEYS = ["smile", "frown", "jaw", "blinkL", "blinkR", "browIn", "browDown", "browUp", "tongue"];
 
 function buildFace() {
   const group = new THREE.Group();
@@ -2843,8 +2843,14 @@ function buildFace() {
   arcHolder.add(arc);
   arc.visible = false;
   group.add(arcHolder);
+  // Tongue: pink, tucked away until you stick yours out.
+  const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10),
+    new THREE.MeshStandardMaterial({ color: 0xff6f91, roughness: 0.45 }));
+  tongue.scale.set(0.02, 0.008, 0.03);
+  tongue.visible = false;
+  group.add(tongue);
   const ex = Object.fromEntries(EXPR_KEYS.map((k) => [k, 0]));
-  return { group, eyes, brows, mouth, arc, paint, ex, plain: false, open: 0, blinkIn: 2 + Math.random() * 3, blinkT: 0 };
+  return { group, eyes, brows, mouth, arc, tongue, paint, ex, plain: false, open: 0, blinkIn: 2 + Math.random() * 3, blinkT: 0 };
 }
 
 function animateFace(face, level, dt, expr) {
@@ -2859,6 +2865,8 @@ function animateFace(face, level, dt, expr) {
   // The mouth opens for your voice or your jaw, whichever is more.
   // A relaxed jaw still reads ~0.1-0.2 open, so it only counts past that.
   level = Math.max(level, clampTo((ex.jaw - 0.22) / 0.45, 0, 1));
+  const t = clampTo((ex.tongue - 0.2) / 0.5, 0, 1);
+  if (t > 0) level = Math.max(level, 0.35);   // open enough to let it out
   // Opens fast and closes a touch slower — the way a jaw actually moves.
   const k = 1 - Math.exp(-dt / (level > face.open ? 0.035 : 0.09));
   face.open += k * (level - face.open);
@@ -2890,6 +2898,13 @@ function animateFace(face, level, dt, expr) {
   face.arc.rotation.z = curve > 0 ? Math.PI : 0;
   const c = Math.min(Math.abs(curve), 1);
   face.arc.scale.set(0.9 + 0.6 * c, 0.45 + 0.9 * c, 1);
+  // Tongue out: slides forward and down out of the mouth.
+  face.tongue.visible = !face.plain && t > 0.02;
+  if (face.tongue.visible) {
+    face.tongue.position.set(0, -0.082 - 0.014 * t, 0.104 + 0.026 * t);
+    face.tongue.rotation.x = 0.5 * t;
+    face.tongue.scale.set(0.022, 0.008, 0.012 + 0.026 * t);
+  }
   // A curved, shut mouth is just the curve — no flat line under it.
   face.mouth.visible = !face.plain && !(face.arc.visible && face.open < 0.15);
   renderPaintView(face);
@@ -4114,7 +4129,7 @@ function expressionScores(bs) {
     // little counts — strengthened by a frown or narrowed eyes.
     Math.max(browDown * 2.2, browDown * 1.5 + frown * 1.8 + avg("eyeSquintLeft", "eyeSquintRight") * 0.5) * (1 - smile),
     Math.min(jaw * 1.4, Math.max(browUp, wide) * 1.6),                   // Wow: mouth AND eyes/brows open
-    Math.max(g("mouthPucker"), g("cheekPuff"), wink > 0.5 ? wink : 0),   // Silly: pout, puffed cheeks, wink
+    Math.max(g("mouthPucker"), g("cheekPuff"), wink > 0.5 ? wink : 0, g("tongueOut") * 1.5, auto.tonguePx || 0),   // Silly: pout, puffed cheeks, wink, tongue
   ];
 }
 
@@ -4169,7 +4184,39 @@ function exprFromBlendshapes(bs) {
     browIn: g("browInnerUp"),
     browDown: avg("browDownLeft", "browDownRight"),
     browUp: avg("browOuterUpLeft", "browOuterUpRight"),
+    tongue: Math.max(g("tongueOut") * 1.5, auto.tonguePx || 0),
   };
+}
+
+// The face model's own "tongueOut" reading barely moves, so also look at the
+// picture: with your tongue out, the skin just under your lower lip turns
+// pink. Compare how red that spot is with your cheeks.
+const tongueCanvas = document.createElement("canvas");
+tongueCanvas.width = 160; tongueCanvas.height = 120;
+const tongueCtx = tongueCanvas.getContext("2d", { willReadFrequently: true });
+function patchRedness(x, y) {
+  const px = Math.round(x * 160), py = Math.round(y * 120);
+  if (px < 2 || py < 2 || px > 157 || py > 117) return null;
+  const d = tongueCtx.getImageData(px - 2, py - 2, 5, 5).data;
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+  const sum = r + g + b;
+  return sum > 60 * 25 ? r / sum : null;   // too dark to tell
+}
+// 0-1: how sure it is your tongue is out, from the redness under the lip vs
+// your cheeks (exported for the self-test).
+function tongueFromRedness(under, cheeks) {
+  if (under == null || cheeks == null) return 0;
+  return clampTo((under - cheeks - 0.025) / 0.05, 0, 1);
+}
+function readTonguePixels(lm) {
+  if (!lm || !lm[152]) return 0;
+  tongueCtx.drawImage(video, 0, 0, 160, 120);
+  const at = (a, b, t) => [lm[a].x + (lm[b].x - lm[a].x) * t, lm[a].y + (lm[b].y - lm[a].y) * t];
+  const [ux, uy] = at(17, 152, 0.4);             // under the lower lip
+  const c1 = patchRedness(lm[205].x, lm[205].y), c2 = patchRedness(lm[425].x, lm[425].y);
+  const cheeks = c1 != null && c2 != null ? (c1 + c2) / 2 : c1 ?? c2;
+  return tongueFromRedness(patchRedness(ux, uy), cheeks);
 }
 const EXPR_FRESH_MS = 600;
 const freshExpr = () => (auto.expr && performance.now() - auto.exprAt < EXPR_FRESH_MS ? auto.expr : null);
@@ -4187,6 +4234,7 @@ function tickAutoFaces(now) {
   if (!cats) { auto.scores = null; return; }   // no face in view: keep the one you have on
   const bs = {};
   for (const c of cats) bs[c.categoryName] = c.score;
+  try { auto.tonguePx = readTonguePixels(r.faceLandmarks && r.faceLandmarks[0]); } catch (e) { auto.tonguePx = 0; }
   // Everyone's relaxed face reads a little "frowny" or "smiley" somewhere.
   // Learn your resting level for each reading (drops fast, creeps up over
   // ~30 s) and measure expressions from there, so small real ones count.
@@ -5477,6 +5525,11 @@ async function selftestV24() {
   run({ browDown: 0.9 });
   const angryTilt = exFace.brows[0].userData.bar.rotation.z;
   if (!(sadTilt * angryTilt < 0)) throw new Error("sad and angry brows tilt the same way");
+  run({ tongue: 0.9 });
+  if (!exFace.tongue.visible || exFace.tongue.material.color.getHex() !== 0xff6f91) throw new Error("sticking your tongue out didn't show a pink tongue");
+  run({});
+  if (exFace.tongue.visible) throw new Error("the tongue stayed out");
+  if (tongueFromRedness(0.4, 0.4) !== 0 || tongueFromRedness(0.475, 0.4) < 0.9) throw new Error("tongue colour check is off");
   run({ jaw: 0.8 });
   if (exFace.mouth.scale.y < 0.5) throw new Error("opening your jaw didn't open the mouth");
   run({ jaw: 0.18 });
@@ -5500,7 +5553,7 @@ async function selftestV24() {
   if (!(mouthShut > 0 && mouthOpenOld === 0)) throw new Error(`a drawn mouth didn't open (${mouthShut} -> ${mouthOpenOld})`);
   out.drawingsMove = true;
   onNetData(fake, { t: "paint", d: "", plain: false });   // the earlier test hid their features
-  onNetData(fake, { t: "p", p: arr, m: 0, x: [0.9, 0, 0, 0, 0, 0, 0, 0] });
+  onNetData(fake, { t: "p", p: arr, m: 0, x: [0.9, 0, 0, 0, 0, 0, 0, 0, 0] });
   for (let i = 0; i < 25; i++) updateRemotePlayers(1 / 30);
   if (!fake.rig.face.arc.visible) throw new Error("a friend's smile didn't show on their avatar");
   const modelOk = !!(await Promise.race([ensureFaceModel(), new Promise((r) => setTimeout(() => r(null), 20000))]));
@@ -5608,7 +5661,7 @@ if (params.has("demo")) {
     const DEMO_EXPR = {
       smile: { smile: 0.9 }, sad: { frown: 0.7, browIn: 0.9 }, angry: { browDown: 0.9, frown: 0.3 },
       wow: { jaw: 0.7, browUp: 0.9, browIn: 0.5 }, wink: { blinkL: 1, smile: 0.6 },
-      rest: { jaw: 0.18, smile: 0.08 }, talk: { jaw: 0.45 },
+      rest: { jaw: 0.18, smile: 0.08 }, talk: { jaw: 0.45 }, tongue: { tongue: 0.9, jaw: 0.3 },
     }[params.get("expr")];
     if (params.has("yaw")) firstP.yaw = +params.get("yaw") || 0;
     if (params.has("pitch")) firstP.pitch = +params.get("pitch") || 0;
