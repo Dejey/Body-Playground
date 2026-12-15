@@ -3734,9 +3734,14 @@ document.getElementById("face-btn").addEventListener("click", () => toggleFaceca
 // face forward again. The arrow keys turn too. A hand model (separate from
 // the body model) loads the first time you use it.
 const firstP = { yaw: 0, pitch: -0.15, lm: null, loading: false, failed: false, lastMs: 0,
-                 pinch: { left: false, right: false }, both: 0, noseX: 0.5, keys: { left: false, right: false } };
+                 pinch: { left: false, right: false }, raw: { left: false, right: false }, count: { left: 0, right: 0 }, both: 0, noseX: 0.5, keys: { left: false, right: false } };
 const FP_TURN = 1.6;          // rad/s while pinching (~90°/s)
-const PINCH_ON = 0.32, PINCH_OFF = 0.48;   // thumb-index gap / hand size
+// Thumb tip to index tip, in real centimetres from the hand model's 3D
+// points (the flat picture gets fooled by fingers that only line up from
+// the camera's angle). Separate on/off gaps so it doesn't flicker.
+const PINCH_ON_M = 0.03, PINCH_OFF_M = 0.05;
+const PINCH_ON = 0.32, PINCH_OFF = 0.48;   // fallback: picture gap / hand size
+const PINCH_FRAMES = 2;                    // readings in a row before it counts
 let camBeforeFirst = "full";
 function toggleFirstPerson(persist = true) {
   if (streamCam === "first") setStreamCam(camBeforeFirst, persist);
@@ -3768,6 +3773,9 @@ async function ensureHandModel() {
       },
       runningMode: "VIDEO",
       numHands: 2,
+      minHandDetectionConfidence: 0.6,
+      minHandPresenceConfidence: 0.6,
+      minTrackingConfidence: 0.6,
     });
   } catch (e) {
     firstP.failed = true;
@@ -3782,15 +3790,29 @@ async function ensureHandModel() {
 function readPinches(result) {
   const now = { left: false, right: false };
   const hands = (result && result.landmarks) || [];
-  for (const h of hands) {
-    const size = Math.hypot(h[0].x - h[9].x, h[0].y - h[9].y);
-    if (size < 0.02) continue;
-    const gap = Math.hypot(h[4].x - h[8].x, h[4].y - h[8].y) / size;
+  const worlds = (result && result.worldLandmarks) || [];
+  hands.forEach((h, k) => {
     const side = h[0].x < firstP.noseX ? "right" : "left";
-    const was = firstP.pinch[side];
-    now[side] = now[side] || (was ? gap < PINCH_OFF : gap < PINCH_ON);
+    const was = firstP.raw[side];
+    const w = worlds[k];
+    let pinched;
+    if (w && w[4] && w[8]) {
+      const gap = Math.hypot(w[4].x - w[8].x, w[4].y - w[8].y, w[4].z - w[8].z);
+      pinched = was ? gap < PINCH_OFF_M : gap < PINCH_ON_M;
+    } else {
+      const size = Math.hypot(h[0].x - h[9].x, h[0].y - h[9].y);
+      if (size < 0.02) return;
+      const gap = Math.hypot(h[4].x - h[8].x, h[4].y - h[8].y) / size;
+      pinched = was ? gap < PINCH_OFF : gap < PINCH_ON;
+    }
+    now[side] = now[side] || pinched;
+  });
+  firstP.raw = now;
+  // A pinch has to show on a couple of readings in a row; letting go is instant.
+  for (const side of ["left", "right"]) {
+    firstP.count[side] = now[side] ? firstP.count[side] + 1 : 0;
+    firstP.pinch[side] = firstP.count[side] >= PINCH_FRAMES;
   }
-  firstP.pinch = now;
 }
 
 function tickHands(now) {
@@ -5162,14 +5184,25 @@ async function selftestV24() {
   if (!hands[1].mesh.visible || limbs.find((l) => l.seg.name === "torso").mesh.visible) throw new Error("first person should show your hands and hide your torso");
   if (eyeGap > 0.25 || headMesh.visible) throw new Error(`first person camera ${eyeGap.toFixed(2)} m from the head, head visible: ${headMesh.visible}`);
   const mk = (cx, pinched) => { const h = Array.from({ length: 21 }, () => ({ x: cx, y: 0.5 })); h[9] = { x: cx, y: 0.4 }; h[4] = { x: cx + 0.02, y: 0.45 }; h[8] = { x: cx + (pinched ? 0.025 : 0.08), y: 0.45 }; return h; };
+  // 3D points: index tip 2 cm from the thumb tip when pinched, 7 cm when not.
+  const mkW = (pinched) => { const w = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })); w[4] = { x: 0.03, y: -0.05, z: 0 }; w[8] = { x: 0.03 + (pinched ? 0.02 : 0.07), y: -0.05, z: 0 }; return w; };
+  const feed = (a, b) => { const r = { landmarks: [mk(0.3, a), mk(0.7, b)], worldLandmarks: [mkW(a), mkW(b)] }; readPinches(r); readPinches(r); };
   firstP.noseX = 0.5;
-  readPinches({ landmarks: [mk(0.3, true), mk(0.7, false)] });
+  // Fingers touching in the picture but 6 cm apart in depth: not a pinch.
+  const fooled = { landmarks: [mk(0.3, true)], worldLandmarks: [(() => { const w = mkW(true); w[8].z = 0.06; return w; })()] };
+  readPinches(fooled); readPinches(fooled);
+  if (firstP.pinch.right) throw new Error("fingers lined up only from the camera's angle counted as a pinch");
+  // One glitchy reading alone doesn't count.
+  readPinches({ landmarks: [], worldLandmarks: [] });
+  readPinches({ landmarks: [mk(0.3, true)], worldLandmarks: [mkW(true)] });
+  if (firstP.pinch.right) throw new Error("a single-frame pinch counted");
+  feed(true, false);
   for (let i = 0; i < 30; i++) updateStreamCamera(1 / 60);
   const yawR = firstP.yaw;
-  readPinches({ landmarks: [mk(0.3, true), mk(0.7, true)] });
+  feed(true, true);
   for (let i = 0; i < 90; i++) updateStreamCamera(1 / 60);
   const yawBoth = firstP.yaw;
-  readPinches({ landmarks: [mk(0.3, false), mk(0.7, true)] });
+  feed(false, true);
   for (let i = 0; i < 30; i++) updateStreamCamera(1 / 60);
   const yawL = firstP.yaw;
   readPinches({ landmarks: [] });
