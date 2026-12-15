@@ -257,7 +257,7 @@
   </div>
   <div class="panel" style="display:flex; flex-direction:column; gap:8px;">
     <button id="reset-btn">Reset Map</button>
-    <button id="clear-btn">Clear Objects</button>
+    <button id="clear-btn">Clear Objects (C)</button>
     <button id="avatar-btn">Avatar (K)</button>
     <button id="insert-btn">Insert (I)</button>
     <button id="voice-btn">Multiplayer (V)</button>
@@ -827,7 +827,12 @@ function clearObjects() {
   golf.ball = null;
   updateScore();
 }
-clearBtn.addEventListener("click", clearObjects);
+// Clear (C): everything you dropped in goes; your couch stays.
+function clearButton() {
+  clearObjects();
+  if (couchReady && couch.on) placeCouch(couch.at);
+}
+clearBtn.addEventListener("click", (e) => { e.currentTarget.blur(); clearButton(); });
 
 function isPinDown(pin) {
   const up = new CANNON.Vec3(0, 1, 0);
@@ -1399,6 +1404,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "l" || e.key === "L") setSkeletonShown(document.body.classList.contains("no-skel"));
   else if (e.key === "f" || e.key === "F") toggleFacecam();
   else if (e.key === "g" || e.key === "G") toggleFirstPerson();
+  else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey) clearButton();
   else if (e.key === "p" || e.key === "P") toggleSidePanel("paint-panel");
   else if (e.key === "e" || e.key === "E") cycleExpression(e.shiftKey ? -1 : 1);
   else if (e.shiftKey && /^Digit[1-6]$/.test(e.code)) manualExpression(+e.code.slice(5) - 1);
@@ -5352,6 +5358,14 @@ async function selftestV24() {
   const waveAmp = ampOf(wave) / 0.3, leanAmp = ampOf(lean) / 0.1;
   out.bigMoves = { armWave: +waveAmp.toFixed(2), shoulderLean: +leanAmp.toFixed(2) };
   if (waveAmp < 0.75 || leanAmp < 0.75) throw new Error(`fast moves came through small: arms ${Math.round(waveAmp * 100)}%, shoulders ${Math.round(leanAmp * 100)}%`);
+
+  // C clears what you dropped in but keeps your couch.
+  couch.kind = "sofa"; placeCouch();
+  spawnItem("ball");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "c" }));
+  if (props.some((e) => !e.couch) || !couch.entry) throw new Error("C didn't clear the objects (or took the couch)");
+  removeCouch(); couch.on = false; saveCouch();
+  out.clearKey = true;
 
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");

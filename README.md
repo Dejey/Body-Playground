@@ -28,6 +28,7 @@ It needs internet: three.js, cannon-es, MediaPipe and PeerJS load from CDNs.
 | M | Switch map |
 | I | Insert things: balls, crates, balloons, signs, your own pictures |
 | 1–8 | Drop an item; Ctrl+Z undoes |
+| C | Clear everything you dropped in (your couch stays) |
 | V | Voice: your avatar's mouth moves when you talk, and you can play with friends |
 | T | Talk on or off |
 | F | Facecam: the camera on your avatar's face |
