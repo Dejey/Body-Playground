@@ -2276,7 +2276,29 @@ function stabilizeBone(pts, aIdx, bIdx, key, vis) {
   pts[bIdx].copy(pts[aIdx]).addScaledVector(_tmpA, target);
 }
 
+// Crossed arms: with one arm over the other the model sometimes swaps which
+// arm is "left" and which is "right" for a few frames — both arms jumped to
+// the other side. Real arms can't trade places within one frame, so when the
+// swapped reading sits far closer to where the arms just were, swap it back.
+let armSwapFixes = 0;
+function unswapArms(raw, vis) {
+  let straight = 0, crossed = 0;
+  for (let j = 0; j < ARM_CHAIN_L.length; j++) {
+    const l = ARM_CHAIN_L[j], r = ARM_CHAIN_R[j];
+    straight += raw[l].distanceTo(accepted[l]) + raw[r].distanceTo(accepted[r]);
+    crossed += raw[l].distanceTo(accepted[r]) + raw[r].distanceTo(accepted[l]);
+  }
+  if (straight < 0.15 * ARM_CHAIN_L.length || crossed > 0.4 * straight) return;
+  for (let j = 0; j < ARM_CHAIN_L.length; j++) {
+    const l = ARM_CHAIN_L[j], r = ARM_CHAIN_R[j];
+    _tmpB.copy(raw[l]); raw[l].copy(raw[r]); raw[r].copy(_tmpB);
+    const v = vis[l]; vis[l] = vis[r]; vis[r] = v;
+  }
+  armSwapFixes++;
+}
+
 function conditionLandmarks(raw, vis, dt) {
+  if (accepted) unswapArms(raw, vis);
   if (accepted) {
     for (let i = 0; i < raw.length; i++) {
       const maxStep = (FAST_JOINTS.has(i) ? JOINT_SPEED_FAST : JOINT_SPEED_CORE) * dt;
@@ -2419,7 +2441,7 @@ function detectFrame(nowMs) {
     // settle into a natural stance, and feet resting on the floor get locked
     // there so they stop sliding about.
     restUnseenLegs(vis, poseDt);
-    restUnseenArms(vis, poseDt);
+    restUnseenArms(vis, poseDt, norm);
     plantFeet(poseDt);
 
     const legsSeen = vis[L.L_ANKLE] >= VIS_MIN || vis[L.R_ANKLE] >= VIS_MIN;
@@ -2519,14 +2541,18 @@ const armShow = [1, 1];
 // your swing toward the rest pose. Out of frame reads near zero for longer.
 const ARM_SEEN_LO = 0.12, ARM_SEEN_HI = 0.3;
 const ARM_REST_TAU = 0.6, ARM_BACK_TAU = 0.1;
-function restUnseenArms(vis, dt) {
+// Out of the picture, not just hidden: an arm behind your other arm (crossed
+// arms) is unseen too, but it's right there and must keep tracking.
+const outOfFrame = (n) => !n || n.x < -0.02 || n.x > 1.02 || n.y < -0.02 || n.y > 1.02;
+function restUnseenArms(vis, dt, norm) {
   const fx = Math.sin(headYaw), fz = Math.cos(headYaw);
   const midX = (smoothed[L.L_SHOULDER].x + smoothed[L.R_SHOULDER].x) / 2;
   const midZ = (smoothed[L.L_SHOULDER].z + smoothed[L.R_SHOULDER].z) / 2;
   for (let s = 0; s < 2; s++) {
     const g = ARM_SIDES[s];
     const seen = Math.min(vis[g.el], vis[g.wr]);
-    const target = clampTo((seen - ARM_SEEN_LO) / (ARM_SEEN_HI - ARM_SEEN_LO), 0, 1);
+    const gone = !norm || outOfFrame(norm[g.wr]) || outOfFrame(norm[g.el]);
+    const target = gone ? clampTo((seen - ARM_SEEN_LO) / (ARM_SEEN_HI - ARM_SEEN_LO), 0, 1) : 1;
     armShow[s] += kOf(dt, target > armShow[s] ? ARM_BACK_TAU : ARM_REST_TAU) * (target - armShow[s]);
     const w = armShow[s];
     if (w > 0.995) continue;
@@ -4734,6 +4760,7 @@ async function selftestV24() {
     L.L_ELBOW, L.R_ELBOW, L.L_WRIST, L.R_WRIST, L.L_INDEX, L.R_INDEX, L.L_THUMB, L.R_THUMB, L.L_PINKY, L.R_PINKY];
   const HIPSET = new Set([L.L_HIP, L.R_HIP, L.L_KNEE, L.R_KNEE, L.L_ANKLE, L.R_ANKLE, L.L_HEEL, L.R_HEEL, L.L_FOOT, L.R_FOOT]);
   let lastVis = null, maxTilt = 0;
+  const OUT_OF_PICTURE = Array.from({ length: 33 }, () => ({ x: 0.5, y: 1.3 }));   // below the frame
   const closeUp = (i) => (w, _, vis) => {
     // The hip guess wanders, and everything is measured from the hips.
     const dx = 0.12 * Math.sin(i * 1.7) * Math.cos(i * 0.6), dz = 0.12 * Math.sin(i * 2.3 + 1);
@@ -4744,7 +4771,7 @@ async function selftestV24() {
   T.reset(); T.step(60, 0);   // learn your torso while you're in full view
   for (let i = 0; i < 60; i++) {
     T.step(1, 0, closeUp(i));
-    restUnseenArms(lastVis, 1 / 30);
+    restUnseenArms(lastVis, 1 / 30, OUT_OF_PICTURE);
     if (i > 15) {
       const sh = smoothed[L.L_SHOULDER].clone().add(smoothed[L.R_SHOULDER]).multiplyScalar(0.5);
       const hp = smoothed[L.L_HIP].clone().add(smoothed[L.R_HIP]).multiplyScalar(0.5);
@@ -4759,11 +4786,52 @@ async function selftestV24() {
   armShow[0] = armShow[1] = 1;
   const blurVis = new Array(33).fill(0.95);
   blurVis[L.L_WRIST] = blurVis[L.R_WRIST] = 0.2;
-  for (let i = 0; i < 6; i++) restUnseenArms(blurVis, 1 / 30);
+  for (let i = 0; i < 6; i++) restUnseenArms(blurVis, 1 / 30, OUT_OF_PICTURE);
   if (Math.min(armShow[0], armShow[1]) < 0.75) throw new Error(`a blurred swing sagged toward rest (${Math.min(...armShow).toFixed(2)})`);
   armShow[0] = armShow[1] = 1;
   out.closeUp = { headTurnDeg: +Math.abs(headTurned.yaw).toFixed(1), nodDeg: +(headNodded.pitch - headRest.pitch).toFixed(1),
                   torsoTiltDeg: +maxTilt.toFixed(1), armsHangM: +hang.toFixed(2) };
+
+  // Crossed arms: right wrist in front on the left, left wrist behind on the
+  // right. The model swaps the arm labels for 5 frames and can barely see the
+  // back arm (it's in frame, just hidden): no jumping, no sagging.
+  const crossArms = (w) => {
+    w[L.L_ELBOW].x = -0.12; w[L.L_ELBOW].y = -0.25; w[L.L_ELBOW].z = 0.05;
+    w[L.L_WRIST].x = 0.14; w[L.L_WRIST].y = -0.3; w[L.L_WRIST].z = 0.08;
+    w[L.R_ELBOW].x = 0.12; w[L.R_ELBOW].y = -0.25; w[L.R_ELBOW].z = -0.2;
+    w[L.R_WRIST].x = -0.14; w[L.R_WRIST].y = -0.3; w[L.R_WRIST].z = -0.25;
+    for (const [a, b] of [[L.L_INDEX, L.L_WRIST], [L.L_THUMB, L.L_WRIST], [L.L_PINKY, L.L_WRIST], [L.R_INDEX, L.R_WRIST], [L.R_THUMB, L.R_WRIST], [L.R_PINKY, L.R_WRIST]]) {
+      w[a].x = w[b].x; w[a].y = w[b].y + 0.02; w[a].z = w[b].z;
+    }
+  };
+  T.reset(); T.step(30, 0);
+  T.step(30, 0, crossArms);
+  const crossedL = smoothed[L.L_WRIST].clone(), crossedR = smoothed[L.R_WRIST].clone();
+  const fixes0 = armSwapFixes;
+  armShow[0] = armShow[1] = 1;
+  const inPicture = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5 }));
+  let worstJump = 0, worstSag = 1;
+  for (let i = 0; i < 20; i++) {
+    let v0 = null;
+    T.step(1, 0, (w, _, vis) => {
+      crossArms(w);
+      if (i < 5) {
+        for (let j = 0; j < ARM_CHAIN_L.length; j++) {
+          const a = w[ARM_CHAIN_L[j]], b = w[ARM_CHAIN_R[j]];
+          [a.x, b.x] = [b.x, a.x]; [a.y, b.y] = [b.y, a.y]; [a.z, b.z] = [b.z, a.z];
+        }
+      }
+      for (const j of ARM_CHAIN_R) vis[j] = 0.15;   // the back arm, hidden
+      v0 = vis;
+    });
+    restUnseenArms(v0, 1 / 30, inPicture);
+    worstJump = Math.max(worstJump, smoothed[L.L_WRIST].distanceTo(crossedL), smoothed[L.R_WRIST].distanceTo(crossedR));
+    worstSag = Math.min(worstSag, armShow[0], armShow[1]);
+  }
+  if (armSwapFixes === fixes0) throw new Error("swapped arm labels were never caught");
+  if (worstJump > 0.06) throw new Error(`crossed arms jumped ${Math.round(worstJump * 100)} cm`);
+  if (worstSag < 0.99) throw new Error(`the arm behind sagged toward rest (${worstSag.toFixed(2)})`);
+  out.crossedArms = { worstJumpCm: +(worstJump * 100).toFixed(1), backArmKept: true };
 
   // Default solidity is 100, and the old saved default (90) moves up once.
   if (DEFAULT_LOOK.opacity !== 100) throw new Error("default solidity isn't 100");
