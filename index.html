@@ -1990,19 +1990,22 @@ function updateFingers(dt) {
       ud.rel[j].lerp(ud.target[j], ud.fresh ? adaptK(dt, d, 0.004, 0.03, 0.12, 0.03) : 1);
     }
     ud.fresh = true;
-    // Rebuild each finger from the wrist out at its learned bone lengths, so
-    // a noisy reading can bend a finger but never stretch or snap it.
+    // Rebuild each finger from the wrist out. A bone keeps the length the
+    // camera reads unless that's more than 20% off its learned length — then
+    // it's held to that range, so a bad reading can't stretch or snap a
+    // finger, but fingertips still land where yours are (so they can touch).
     for (const chain of FINGER_CHAINS) {
       ud.shown[0].set(0, 0, 0);
       for (let c = 1; c < chain.length; c++) {
         const a = chain[c - 1], b = chain[c];
         _fgA.subVectors(ud.rel[b], ud.shown[a]);
-        const len = ud.boneLen[b] || _fgA.length();
+        const learned = ud.boneLen[b], got = _fgA.length();
+        const len = learned ? clampTo(got, learned * 0.8, learned * 1.2) : got;
         if (_fgA.lengthSq() > 1e-10) _fgA.setLength(len);
         ud.shown[b].copy(ud.shown[a]).add(_fgA);
       }
     }
-    const base = hand.mesh.position;
+    const base = hand.wrist || hand.mesh.position;   // fingers are measured from the wrist
     for (let j = 0; j < 21; j++) ud.joints[j].position.copy(base).add(ud.shown[j]);
     ud.joints[0].visible = false;   // the palm ball is the wrist
     FINGER_BONES.forEach(([a, b], n) => {
@@ -2710,6 +2713,7 @@ function updateAvatarFromLandmarks(lm, dt, updateVel) {
   }
 
   for (const hand of hands) {
+    (hand.wrist || (hand.wrist = new THREE.Vector3())).copy(lm[hand.idx]);
     const p = palmPoint(lm, hand.idx);
     hand.mesh.position.copy(p);
     hand.body.position.set(p.x, p.y, p.z);
@@ -7801,13 +7805,26 @@ async function selftestV24() {
     feedHand(fist); feedHand(fist);
     const moved = tip().distanceTo(tip0);
     firstP.handAt.right = 0; updateFingers(1 / 60);
-    if (spike > 0.01 || Math.abs(tipBone - 0.03) > 0.006 || moved < 0.05) throw new Error(`finger glitch guard: spike ${spike.toFixed(3)}, tip bone ${tipBone.toFixed(3)}, real move ${moved.toFixed(3)}`);
+    if (spike > 0.01 || tipBone > 0.045 || moved < 0.05) throw new Error(`finger glitch guard: spike ${spike.toFixed(3)}, tip bone ${tipBone.toFixed(3)}, real move ${moved.toFixed(3)}`);
     {
       const A = Array.from({ length: 21 }, (_, j) => ({ x: j * 0.004, y: -j * 0.006, z: 0 }));
       const B = A.map((q, j) => ({ x: q.x + 0.5, y: q.y + (j === 10 ? 0.004 : 0), z: q.z }));   // same hand, other origin, one joint 4 mm off
       const F = fuseHands(A, B);
       const far = fuseHands(A, A.map((q, j) => ({ x: q.x, y: q.y - j * 0.01, z: q.z })));
       if (Math.abs(F[10].y - (A[10].y + 0.002)) > 1e-6 || far !== A) throw new Error("hand fusing wrong");
+    }
+    {
+      // A pinch: thumb tip and index tip 1 cm apart must end up ~1 cm apart.
+      const pinchHand = handOpen.map((q) => ({ ...q }));
+      pinchHand[3] = { x: -0.035, y: -0.07, z: -0.02 }; pinchHand[4] = { x: -0.025, y: -0.095, z: -0.03 };
+      pinchHand[7] = { x: -0.02, y: -0.105, z: -0.03 }; pinchHand[8] = { x: -0.02, y: -0.095, z: -0.035 };
+      for (let i = 0; i < 4; i++) feedHand(pinchHand);
+      const J = fg.userData.joints;
+      const tipGap = J[4].position.distanceTo(J[8].position);
+      if (tipGap > 0.02) throw new Error(`thumb and index can't touch: ${(tipGap * 100).toFixed(1)} cm apart`);
+      out.pinchTipGapCm = +(tipGap * 100).toFixed(1);
+      const wristOff = J[0].position.distanceTo(hands[1].wrist);
+      if (wristOff > 0.001) throw new Error("fingers aren't measured from the wrist");
     }
     out.fingerGuard = { spikeMm: Math.round(spike * 1000), tipBoneMm: Math.round(tipBone * 1000), moveMm: Math.round(moved * 1000) };
     stEl("st-fingers").click();
