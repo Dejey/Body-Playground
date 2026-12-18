@@ -3552,8 +3552,8 @@ function recordPose(result, nowMs) {
     w: w.map((q) => [r4(q.x), r4(q.y), r4(q.z), r4(q.visibility ?? 1)]),
     n: n ? n.map((q) => [r4(q.x), r4(q.y), r4(q.z), r4(q.visibility ?? 1)]) : null });
   const left = REC_SECONDS - (nowMs - rec.t0) / 1000;
-  rec.el.textContent = `\u25CF Recording your tracking \u2014 ${Math.ceil(left)} s. Stand close like when it jitters: ` +
-    "hold still a few seconds, then move your head and hands a little.";
+  rec.el.textContent = `\u25CF Recording your tracking \u2014 ${Math.ceil(left)} s. Do the thing that goes wrong ` +
+    "(both hands up, finger-guns, pinches\u2026).";
   if (left > 0) return;
   rec.done = true;
   const json = JSON.stringify({ v: 1, aspect: (video.videoWidth || 16) / (video.videoHeight || 9), frames: rec.frames });
@@ -5369,7 +5369,8 @@ document.getElementById("face-btn").addEventListener("click", () => toggleFaceca
 // the body model) loads the first time you use it.
 const firstP = { yaw: 0, pitch: -0.15, lm: null, loading: false, failed: false, lastMs: 0,
                  gun: { left: false, right: false }, gunCount: { left: 0, right: 0 },
-                 pinch: { left: false, right: false }, raw: { left: false, right: false }, count: { left: 0, right: 0 }, both: 0, noseX: 0.5, keys: { left: false, right: false } };
+                 pinch: { left: false, right: false }, raw: { left: false, right: false }, count: { left: 0, right: 0 }, both: 0,
+                 miss: { left: 0, right: 0 }, gunMiss: { left: 0, right: 0 }, everyMs: 60, costMs: 0, poseImg: null, noseX: 0.5, keys: { left: false, right: false } };
 const FP_TURN = 1.6;          // rad/s while pinching (~90°/s)
 // Thumb tip to index tip, in real centimetres from the hand model's 3D
 // points (the flat picture gets fooled by fingers that only line up from
@@ -5377,6 +5378,7 @@ const FP_TURN = 1.6;          // rad/s while pinching (~90°/s)
 const PINCH_ON_M = 0.03, PINCH_OFF_M = 0.05;
 const PINCH_ON = 0.32, PINCH_OFF = 0.48;   // fallback: picture gap / hand size
 const PINCH_FRAMES = 2;                    // readings in a row before it counts
+const GESTURE_OFF_FRAMES = 2;              // ...and missed in a row before it lets go
 let camBeforeFirst = "full";
 function toggleFirstPerson(persist = true) {
   if (streamCam === "first") setStreamCam(camBeforeFirst, persist);
@@ -5418,7 +5420,7 @@ async function ensureHandModel() {
         delegate: "GPU",
       },
       runningMode: "IMAGE",
-      numHands: 1,
+      numHands: 2,   // your other hand can be in the square too: pick by the wrist
       minHandDetectionConfidence: 0.45,
       minHandPresenceConfidence: 0.45,
     });
@@ -5447,39 +5449,67 @@ function isGunSign(w) {
   return thumbOut && folded >= 2;
 }
 
-function readPinches(result, gunRight) {
+// Which of YOUR hands each detected hand is. The body model knows where
+// both your wrists are, so each hand goes to the nearer wrist (both hands
+// matched together, so crossed or close hands don't swap), and a "hand"
+// near neither wrist is a misread and ignored. Without a body reading, fall
+// back to the side of your nose (in the raw camera picture your right hand
+// is on the left).
+const HAND_WRIST_MAX = 0.2;   // in picture widths
+function assignHands(hands) {
+  const P = firstP.poseImg;
+  const lw = P && P[L.L_WRIST], rw = P && P[L.R_WRIST];
+  if (!lw || !rw) return hands.map((h) => (h[0].x < firstP.noseX ? "right" : "left"));
+  const d = (h, w) => Math.hypot(h[0].x - w.x, h[0].y - w.y);
+  let sides;
+  if (hands.length >= 2) {
+    const straight = d(hands[0], lw) + d(hands[1], rw), crossed = d(hands[0], rw) + d(hands[1], lw);
+    sides = straight <= crossed ? ["left", "right"] : ["right", "left"];
+    for (let k = 2; k < hands.length; k++) sides.push(null);
+  } else sides = hands.map((h) => (d(h, lw) < d(h, rw) ? "left" : "right"));
+  return sides.map((side, k) => (side && d(hands[k], side === "left" ? lw : rw) < HAND_WRIST_MAX ? side : null));
+}
+
+// crop: hand points found by zooming in on each wrist (sharper, and only
+// ever that hand) — used before the whole-picture reading when present.
+function readPinches(result, gunRight, crop) {
   const now = { left: false, right: false };
   const gunNow = { left: false, right: false };
   const hands = (result && result.landmarks) || [];
   const worlds = (result && result.worldLandmarks) || [];
-  hands.forEach((h, k) => {
-    const side = h[0].x < firstP.noseX ? "right" : "left";
+  const seen = { left: null, right: null };
+  assignHands(hands).forEach((side, k) => { if (side && !seen[side]) seen[side] = { h: hands[k], w: worlds[k] }; });
+  for (const side of ["left", "right"]) {
+    const w = (crop && crop[side]) || (seen[side] && seen[side].w);
+    const h = seen[side] && seen[side].h;
+    if (!w && !h) continue;
     const was = firstP.raw[side];
-    const w = worlds[k];
     if (isGunSign(w)) gunNow[side] = true;
-    let pinched;
+    let pinched = false;
     if (w && w[4] && w[8]) {
       const gap = Math.hypot(w[4].x - w[8].x, w[4].y - w[8].y, w[4].z - w[8].z);
       pinched = was ? gap < PINCH_OFF_M : gap < PINCH_ON_M;
-    } else {
+    } else if (h) {
       const size = Math.hypot(h[0].x - h[9].x, h[0].y - h[9].y);
-      if (size < 0.02) return;
+      if (size < 0.02) continue;
       const gap = Math.hypot(h[4].x - h[8].x, h[4].y - h[8].y) / size;
       pinched = was ? gap < PINCH_OFF : gap < PINCH_ON;
     }
-    now[side] = now[side] || pinched;
-  });
+    now[side] = pinched;
+  }
   firstP.raw = now;
   if (gunRight !== undefined) gunNow.right = gunNow.right || gunRight;   // from the zoomed-in hand
-  // Gun sign also has to show on two readings in a row.
+  // Each gesture has to show on a couple of readings in a row to start, and
+  // be missing for a couple in a row to stop — one glitchy reading (a hand
+  // briefly lost when the other passes it) neither fires nor drops it.
+  const settle = (on, cnt, miss, state, side) => {
+    if (on) { cnt[side]++; miss[side] = 0; } else { cnt[side] = 0; miss[side]++; }
+    if (cnt[side] >= PINCH_FRAMES) state[side] = true;
+    else if (miss[side] >= GESTURE_OFF_FRAMES) state[side] = false;
+  };
   for (const side of ["left", "right"]) {
-    firstP.gunCount[side] = gunNow[side] ? firstP.gunCount[side] + 1 : 0;
-    firstP.gun[side] = firstP.gunCount[side] >= PINCH_FRAMES;
-  }
-  // A pinch has to show on a couple of readings in a row; letting go is instant.
-  for (const side of ["left", "right"]) {
-    firstP.count[side] = now[side] ? firstP.count[side] + 1 : 0;
-    firstP.pinch[side] = firstP.count[side] >= PINCH_FRAMES;
+    settle(gunNow[side], firstP.gunCount, firstP.gunMiss, firstP.gun, side);
+    settle(now[side], firstP.count, firstP.miss, firstP.pinch, side);
   }
 }
 
@@ -5500,22 +5530,54 @@ function handCrop(lm, wr, el, vw, vh) {
   const sx = clampTo(cx - size / 2, 0, vw - size), sy = clampTo(cy - size / 2, 0, vh - size);
   return { sx, sy, size };
 }
-function gunFromCrop() {
-  const c = handCrop(firstP.poseImg, L.R_WRIST, L.R_ELBOW, video.videoWidth, video.videoHeight);
-  if (!c || !firstP.cropLm) return undefined;
-  cropCtx.drawImage(video, c.sx, c.sy, c.size, c.size, 0, 0, CROP_PX, CROP_PX);
-  const r = firstP.cropLm.detect(cropCanvas);
-  const w = r && r.worldLandmarks && r.worldLandmarks[0];
-  return w ? isGunSign(w) : undefined;   // no hand found here: let the full picture decide
+// Zoom in on each wrist the body model can see and read that hand alone.
+function cropHands() {
+  const out = {};
+  const P = firstP.poseImg, vw = video.videoWidth, vh = video.videoHeight;
+  if (!P || !firstP.cropLm || !vw) return out;
+  for (const [side, wr, el] of [["left", L.L_WRIST, L.L_ELBOW], ["right", L.R_WRIST, L.R_ELBOW]]) {
+    if (!P[wr] || (P[wr].visibility ?? 1) < 0.3) continue;
+    const c = handCrop(P, wr, el, vw, vh);
+    if (!c) continue;
+    cropCtx.drawImage(video, c.sx, c.sy, c.size, c.size, 0, 0, CROP_PX, CROP_PX);
+    const r = firstP.cropLm.detect(cropCanvas);
+    if (!r || !r.landmarks || !r.landmarks.length) continue;
+    // The hand whose wrist is where this wrist should be in the square.
+    const ex = (P[wr].x * vw - c.sx) / c.size, ey = (P[wr].y * vh - c.sy) / c.size;
+    let best = -1, bestD = 0.35;
+    r.landmarks.forEach((h, k) => { const dd = Math.hypot(h[0].x - ex, h[0].y - ey); if (dd < bestD) { bestD = dd; best = k; } });
+    if (best >= 0 && r.worldLandmarks[best]) out[side] = r.worldLandmarks[best];
+  }
+  return out;
+}
+
+function recordHands(full, crop) {
+  if (!rec.on || rec.done || !rec.frames.length) return;
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  const f = rec.frames[rec.frames.length - 1];
+  f.h = {
+    img: ((full && full.landmarks) || []).map((h) => h.map((q) => [r4(q.x), r4(q.y)])),
+    world: ((full && full.worldLandmarks) || []).map((h) => h.map((q) => [r4(q.x), r4(q.y), r4(q.z)])),
+    crop: Object.fromEntries(Object.entries(crop || {}).map(([k, w]) => [k, w.map((q) => [r4(q.x), r4(q.y), r4(q.z)])])),
+    gun: { ...firstP.gun }, pinch: { ...firstP.pinch },
+  };
 }
 
 function tickHands(now) {
-  if ((streamCam !== "first" && !(blasterReady && blaster.held)) || !firstP.lm || video.readyState < 2) return;
-  if (now - firstP.lastMs < 60) return;
+  const wanted = streamCam === "first" || (blasterReady && blaster.held) || rec.on;
+  if (!wanted || !firstP.lm || video.readyState < 2) return;
+  if (now - firstP.lastMs < firstP.everyMs) return;
   firstP.lastMs = now;
-  let gunRight;
-  if (blasterReady && blaster.held) { try { gunRight = gunFromCrop(); } catch (e) { gunRight = undefined; } }
-  try { readPinches(firstP.lm.detectForVideo(video, now), gunRight); } catch (e) { /* skip a frame */ }
+  const t0 = performance.now();
+  let crop = {}, full = null;
+  try { crop = cropHands(); } catch (e) { crop = {}; }
+  try { full = firstP.lm.detectForVideo(video, now); } catch (e) { return; }
+  readPinches(full, undefined, crop);
+  recordHands(full, crop);
+  // As often as this PC manages: ~30 readings a second when it's quick.
+  const cost = performance.now() - t0;
+  firstP.costMs = firstP.costMs ? firstP.costMs + (cost - firstP.costMs) * 0.1 : cost;
+  firstP.everyMs = firstP.costMs < 14 ? 33 : firstP.costMs < 28 ? 50 : 66;
 }
 
 // From your eyes the torso would fill the bottom of the view; arms and
@@ -6573,7 +6635,7 @@ function animate() {
   // Run the face model on frames with no new body reading, so the body
   // tracker keeps its full update rate.
   if (!posedThisFrame || performance.now() - auto.lastMs > 90) tickAutoFaces(performance.now());
-  if (!posedThisFrame || performance.now() - firstP.lastMs > 120) tickHands(performance.now());
+  if (!posedThisFrame || performance.now() - firstP.lastMs > 2 * firstP.everyMs) tickHands(performance.now());
 
   // Only on frames with a fresh pose: re-snapping the kinematic bodies to the
   // same stale positions at render rate made them oscillate around their
@@ -7035,6 +7097,8 @@ async function selftestV24() {
   const mkW = (pinched) => { const w = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })); w[4] = { x: 0.03, y: -0.05, z: 0 }; w[8] = { x: 0.03 + (pinched ? 0.02 : 0.07), y: -0.05, z: 0 }; return w; };
   const feed = (a, b) => { const r = { landmarks: [mk(0.3, a), mk(0.7, b)], worldLandmarks: [mkW(a), mkW(b)] }; readPinches(r); readPinches(r); };
   firstP.noseX = 0.5;
+  const poseImgWas = firstP.poseImg;
+  firstP.poseImg = null;
   // Fingers touching in the picture but 6 cm apart in depth: not a pinch.
   const fooled = { landmarks: [mk(0.3, true)], worldLandmarks: [(() => { const w = mkW(true); w[8].z = 0.06; return w; })()] };
   readPinches(fooled); readPinches(fooled);
@@ -7052,7 +7116,23 @@ async function selftestV24() {
   feed(false, true);
   for (let i = 0; i < 30; i++) updateStreamCamera(1 / 60);
   const yawL = firstP.yaw;
-  readPinches({ landmarks: [] });
+  readPinches({ landmarks: [] }); readPinches({ landmarks: [] });
+  // Two hands: each goes to the nearer wrist the body model sees (arms
+  // crossed here: your left wrist on the camera's left), and a stray "hand"
+  // near neither wrist is ignored.
+  const poseW = []; poseW[L.L_WRIST] = { x: 0.3, y: 0.5 }; poseW[L.R_WRIST] = { x: 0.7, y: 0.5 };
+  firstP.poseImg = poseW;
+  const crossedFeed = { landmarks: [mk(0.7, false), mk(0.31, true), mk(0.5, true)], worldLandmarks: [mkW(false), mkW(true), mkW(true)] };
+  crossedFeed.landmarks[2][0] = { x: 0.5, y: 0.1 };
+  readPinches(crossedFeed); readPinches(crossedFeed);
+  const crossedOk = firstP.pinch.left && !firstP.pinch.right;
+  // A hand lost for one reading keeps its pinch (no stutter); two lets go.
+  readPinches({ landmarks: [mk(0.7, false)], worldLandmarks: [mkW(false)] });
+  const heldThroughGlitch = firstP.pinch.left;
+  readPinches({ landmarks: [mk(0.7, false)], worldLandmarks: [mkW(false)] });
+  const letGo = !firstP.pinch.left;
+  firstP.poseImg = poseImgWas;
+  if (!crossedOk || !heldThroughGlitch || !letGo) throw new Error(`two-hand pinch: crossed ${crossedOk}, held ${heldThroughGlitch}, let go ${letGo}`);
   setStreamCam(camWas, false);
   updateStreamCamera(1 / 60);
   if (!(yawR > 0.5 && Math.abs(yawBoth) < 0.15 && yawL < -0.5)) throw new Error(`pinch turning wrong: right ${yawR.toFixed(2)}, both ${yawBoth.toFixed(2)}, left ${yawL.toFixed(2)}`);
@@ -7280,6 +7360,8 @@ async function selftestV24() {
   if (!isGunSign(gunHand) || isGunSign(fist) || isGunSign(openHand)) throw new Error(`finger-gun check wrong: gun ${isGunSign(gunHand)}, fist ${isGunSign(fist)}, open ${isGunSign(openHand)}`);
   const imgHand = Array.from({ length: 21 }, () => ({ x: 0.3, y: 0.5 }));   // left of the nose in the camera = your right hand
   firstP.noseX = 0.5;
+  const poseImgWas2 = firstP.poseImg;
+  firstP.poseImg = null;
   blaster.cool = 0;
   const shotsG = blaster.shots.length;
   for (let i = 0; i < 2; i++) readPinches({ landmarks: [imgHand], worldLandmarks: [gunHand] });
@@ -7287,6 +7369,7 @@ async function selftestV24() {
   if (blaster.shots.length !== shotsG + 1) throw new Error("a finger-gun with the blaster hand didn't fire");
   for (let i = 0; i < 2; i++) readPinches({ landmarks: [imgHand], worldLandmarks: [fist] });
   blaster.cool = 0; updateBlaster(1 / 60);
+  firstP.poseImg = poseImgWas2;
   if (blaster.shots.length !== shotsG + 1) throw new Error("a fist fired");
   // Far away: a 40 px forearm still gets a zoom square around the hand, past
   // the wrist, inside the picture; up close it grows with the forearm.
@@ -7300,10 +7383,10 @@ async function selftestV24() {
   // A gun sign seen only in the zoomed crop still fires.
   blaster.cool = 0;
   const shotsC = blaster.shots.length;
-  for (let i = 0; i < 2; i++) readPinches({ landmarks: [], worldLandmarks: [] }, true);
+  for (let i = 0; i < 2; i++) readPinches({ landmarks: [], worldLandmarks: [] }, undefined, { right: gunHand });
   updateBlaster(1 / 60);
   if (blaster.shots.length !== shotsC + 1) throw new Error("a finger-gun seen in the zoomed-in hand didn't fire");
-  readPinches({ landmarks: [], worldLandmarks: [] });
+  readPinches({ landmarks: [], worldLandmarks: [] }); readPinches({ landmarks: [], worldLandmarks: [] });
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "u" }));
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("U didn't put the blaster back");
 
