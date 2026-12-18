@@ -1346,7 +1346,16 @@ const MAPS = [
       }
     },
   },
+  {
+    id: "empty", label: "Empty",
+    hint: "Nothing here yet — press I to insert things, or M for a map.",
+    gravity: -9.82, bg: 0x12151d, floor: 0x2a3049, grid: [0x4a5478, 0x353d5a],
+    friction: 0.4, restitution: 0.3,
+    score: () => `Objects: ${props.length + pins.length}`,
+    build() {},
+  },
 ];
+const EMPTY_MAP = MAPS.length - 1;
 
 let currentMap = 0;
 const mapNameEl = document.getElementById("map-name");
@@ -1591,7 +1600,9 @@ function stopKinematicBodies() {
   club.hasPrev = false;
 }
 
-loadMap(savedMap, false);   // deferred from above: needs setClub()
+// The game opens on the empty map; M goes through the others. (Self-test
+// and demo pictures keep starting where they always did.)
+loadMap(params.has("demo") || location.search.includes("selftest") ? savedMap : EMPTY_MAP, false);   // deferred from above: needs setClub()
 
 // ---------------------------------------------------------------------------
 // Avatar customization — hats, skin/body color, opacity (toggle with K)
@@ -5157,11 +5168,10 @@ const rackGuns = BLASTER_COLORS.map((c, i) => {
   rack.add(m);
   return m;
 });
-rack.position.copy(RACK_AT);
-scene.add(rack);
+rack.position.copy(RACK_AT);   // not shown: U hands you your weapon directly
 const rackBody = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: propMat, position: new CANNON.Vec3(RACK_AT.x, 0.7, RACK_AT.z) });
 rackBody.addShape(new CANNON.Box(new CANNON.Vec3(0.5, 0.7, 0.08)));
-world.addBody(rackBody);
+// (no rack in the world, so no body for it either)
 
 const blaster = { held: false, mesh: null, slot: 0, shots: [], cool: 0, flashT: 0, kind: "billy" };
 // Muzzle flash: a burst of light at the barrel tip — a star-shaped glow

@@ -29,7 +29,7 @@ It needs internet: three.js, cannon-es, MediaPipe and PeerJS load from CDNs.
 | I | Insert things: balls, crates, balloons, signs, your own pictures |
 | 1–8 | Drop an item; Ctrl+Z undoes |
 | C | Clear everything you dropped in (your couch stays) |
-| U | Grab your character's weapon: Billy's foam blaster, Boney's pumpkin cannon, Bob's ray gun, Bingo's flintlock (U again puts it away). Finger-gun with your right hand, or Space, to shoot |
+| U | Your character's weapon: Billy's foam blaster, Boney's pumpkin cannon, Bob's ray gun, Bingo's flintlock (U again puts it away). Finger-gun with your right hand, or Space, to shoot |
 | B | Edit mode: everything freezes; drag things to move them, scroll to lift, R to turn, P to pin it in place (even in mid-air), Delete to remove |
 | V | Voice: your avatar's mouth moves when you talk, and you can play with friends |
 | Y | Settings: finger-gun and pinch-to-turn on/off, pinch sensitivity, no-jitter hold, face expressions, skeleton preview, shadows, resolution |
