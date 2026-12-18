@@ -1677,6 +1677,22 @@ function charThin(kind, seg) {
   if (/Foot/.test(seg.name)) return t.foot;
   return /Arm|arm/.test(seg.name) ? t.arm : t.leg;
 }
+// Turn a torso's chest group to face where the chest faces: across the
+// shoulders x down the spine, on the side the nose is. Only a spin around
+// the tube's own length, so its stretch doesn't skew anything.
+const _tfS = new THREE.Vector3(), _tfD = new THREE.Vector3(), _tfF = new THREE.Vector3(), _tfQ = new THREE.Quaternion();
+function aimTorsoFront(mesh, lm, sh, hip) {
+  const F = mesh.userData.front;
+  if (!F) return;
+  _tfS.subVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]);
+  _tfD.subVectors(hip, sh);
+  _tfF.crossVectors(_tfS, _tfD);
+  if (_tfF.lengthSq() < 1e-8) return;
+  _tfD.subVectors(lm[L.NOSE], sh);
+  if (_tfF.dot(_tfD) < 0) _tfF.negate();
+  _tfF.applyQuaternion(_tfQ.copy(mesh.quaternion).invert());
+  F.rotation.y = Math.atan2(_tfF.x, _tfF.z);
+}
 function disposeTree(o) { o.traverse((m) => { if (m.geometry) m.geometry.dispose(); }); }
 // Dress any avatar (yours or a friend's) as a character.
 function dressCharacter(target, kind) {
@@ -1850,6 +1866,7 @@ function dressClothes(target, l) {
     white: new THREE.MeshStandardMaterial({ color: 0xf7f7f2, roughness: 0.7 }),
     black: new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.5 }),
     red: new THREE.MeshStandardMaterial({ color: 0xb3202a, roughness: 0.5 }),
+    satin: new THREE.MeshStandardMaterial({ color: 0x1a1d26, roughness: 0.18, metalness: 0.2 }),
     gold: new THREE.MeshStandardMaterial({ color: 0xe0b341, metalness: 0.85, roughness: 0.3 }),
   });
   mats.top.color.set(l.topColor); mats.bottom.color.set(l.bottomColor); mats.shoes.color.set(l.shoesColor); mats.extra.color.set(l.extraColor);
@@ -1865,6 +1882,7 @@ function dressClothes(target, l) {
   for (const sg of target.segs) {
     const mesh = sg.mesh, ud = mesh.userData;
     if (ud.cloth) { mesh.remove(ud.cloth); disposeTree(ud.cloth); ud.cloth = null; }
+    ud.front = null;
     const g = new THREE.Group();
     const r = sg.seg.thickness / 2, name = sg.seg.name, torso = sg.seg.kind === "torso";
     for (const [slot, from, to] of pieces[name] || []) {
@@ -1879,6 +1897,38 @@ function dressClothes(target, l) {
       if (["pants", "shorts", "skirt"].includes(l.bottom)) ring(g, r + 0.014, 0.011, 0.15, mats.belt);
       if (l.top === "sweater") ring(g, r + 0.012, 0.016, 0.16, mats.top);
       // A flared skirt (or the bottom of a dress) from the hips.
+      // Things on your chest go in a group that turns to face where your
+      // chest faces (the tube itself has no front; see aimTorsoFront).
+      if (["suit", "tuxedo", "jacket"].includes(l.top)) {
+        const F = new THREE.Group();
+        g.add(F);
+        ud.front = F;
+        const z = r + CLOTH_LAYER.top;
+        const tri = (rad, mat, y, dz, sx) => {
+          const m = new THREE.Mesh(new THREE.CircleGeometry(rad, 3), mat);
+          m.rotation.z = Math.PI / 2;   // point toward the hips
+          m.scale.x = sx; m.position.set(0, y, z + dz); F.add(m); return m;
+        };
+        const dot = (rad, mat, x, y, dz) => { const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 10, 8), mat); m.position.set(x, y, z + dz); F.add(m); return m; };
+        if (l.top === "jacket") {
+          tri(0.085, mats.belt, -0.075, 0.006, 0.8);   // open front, a darker shirt under it
+          for (const y of [0.03, 0.08]) dot(0.009, mats.belt, 0.0, y, 0.003);
+        } else {
+          tri(0.1, l.top === "tuxedo" ? mats.satin : mats.top, -0.07, 0.008, 1.05);   // lapels
+          tri(0.085, mats.white, -0.08, 0.012, 0.85);                                 // the shirt
+          if (l.top === "tuxedo") {
+            for (const y of [-0.07, -0.035]) dot(0.006, mats.black, 0, y, 0.013);     // shirt studs
+            dot(0.011, mats.satin, 0, 0.035, 0.004);                                   // the jacket's button
+          } else {
+            const tie = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.15, 0.008), mats.red);
+            tie.position.set(0, -0.05, z + 0.018); F.add(tie);
+            for (const y of [0.04, 0.09]) dot(0.009, mats.black, 0, y, 0.004);
+          }
+          // Pocket square.
+          const sq = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.016, 0.01), mats.white);
+          sq.position.set(-0.085, -0.04, z - 0.004); sq.rotation.y = -0.45; F.add(sq);
+        }
+      }
       const flare = l.bottom === "skirt" ? mats.bottom : l.top === "dress" ? mats.top : null;
       if (flare) {
         const sk = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.016, r + 0.1, 0.2, 28, 1, true), flare);
@@ -1904,19 +1954,11 @@ function dressClothes(target, l) {
   if (l.top === "hoodie") {
     add(new THREE.SphereGeometry(0.148, 24, 14, Math.PI * 1.08, Math.PI * 0.84, 0.3, Math.PI * 0.6), mats.top, 0, -0.015, -0.012);
   }
-  if (l.top === "suit" || l.top === "tuxedo") {
-    const bib = add(new THREE.CircleGeometry(0.05, 3), mats.white, 0, -0.17, 0.118);
-    bib.rotation.z = -Math.PI / 2;   // a point down: the shirt between the lapels
-    bib.scale.set(1.25, 0.9, 1);
-  }
   if (l.top === "tuxedo") {
     for (const side of [-1, 1]) add(new THREE.ConeGeometry(0.026, 0.05, 4), mats.black, side * 0.027, -0.163, 0.13).rotation.z = side * Math.PI / 2;
     add(new THREE.SphereGeometry(0.013, 10, 8), mats.black, 0, -0.163, 0.13);
   }
-  if (l.top === "suit") {
-    add(new THREE.BoxGeometry(0.02, 0.018, 0.012), mats.red, 0, -0.158, 0.128);
-    add(new THREE.BoxGeometry(0.026, 0.11, 0.008), mats.red, 0, -0.22, 0.12);
-  }
+  if (l.top === "suit") add(new THREE.BoxGeometry(0.024, 0.02, 0.014), mats.red, 0, -0.165, 0.122);   // the tie's knot
   // Round the neck: a collar, a scarf, a necklace hanging onto the chest.
   const neckRing = (r, tube, y, z, tilt, mat) => { const m = add(new THREE.TorusGeometry(r, tube, 10, 32), mat, 0, y, z); m.rotation.x = Math.PI / 2 - tilt; return m; };
   if (["jacket", "suit", "tuxedo"].includes(l.top)) neckRing(0.088, 0.02, -0.15, -0.01, 0.25, mats.top);
@@ -2432,6 +2474,7 @@ function updateAvatarFromLandmarks(lm, dt, updateVel) {
     if (limb.seg.kind === "torso") { a = shoulderMid; b = hipMid; }
     else { a = lm[limb.seg.a]; b = lm[limb.seg.b]; }
     placeCapsuleLimb(limb, a, b, dt, updateVel);
+    if (limb.seg.kind === "torso") aimTorsoFront(limb.mesh, lm, a, b);
   }
 
   for (const hand of hands) {
@@ -6334,7 +6377,7 @@ function poseRig(rig, lm) {
   _rSh.addVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).multiplyScalar(0.5);
   _rHip.addVectors(lm[L.L_HIP], lm[L.R_HIP]).multiplyScalar(0.5);
   for (const s of rig.segs) {
-    if (s.seg.kind === "torso") placeCapsuleMesh(s.mesh, _rSh, _rHip);
+    if (s.seg.kind === "torso") { placeCapsuleMesh(s.mesh, _rSh, _rHip); aimTorsoFront(s.mesh, lm, _rSh, _rHip); }
     else placeCapsuleMesh(s.mesh, lm[s.seg.a], lm[s.seg.b]);
   }
   for (const h of rig.hands) h.mesh.position.copy(lm[h.idx]);
@@ -7299,6 +7342,15 @@ async function selftestV24() {
     document.querySelector('#cp-shoes [data-kind="none"]').click();
     document.querySelector('#cp-tops [data-kind="tuxedo"]').click();
     if (look.topColor !== "#1c2030" || look.bottom !== "pants" || look.shoes !== "fancy" || myDress.neckwear.children.length < 3) throw new Error("tuxedo isn't a tuxedo");
+    T.step(2, 0);
+    {
+      const tl = limbs.find((l) => l.seg.kind === "torso"), F = tl.mesh.userData.front;
+      if (!F || F.children.length < 5) throw new Error("tuxedo has no shirt front");
+      const fwd = new THREE.Vector3(0, 0, 1).transformDirection(F.matrixWorld);
+      const toNose = new THREE.Vector3().subVectors(smoothed[L.NOSE], tl.mesh.position).setY(0).normalize();
+      if (fwd.setY(0).normalize().dot(toNose) < 0.8) throw new Error(`shirt front faces away (${fwd.dot(toNose).toFixed(2)})`);
+      out.tuxFront = +fwd.dot(toNose).toFixed(2);
+    }
     document.querySelector('#cp-extras [data-kind="gloves"]').click();
     if (!hands.every((h) => h.mesh.userData.glove)) throw new Error("no gloves");
     for (const [rowKey, kinds] of [["top", TOP_KINDS], ["bottom", BOTTOM_KINDS], ["shoes", SHOE_KINDS], ["extra", EXTRA_KINDS]]) {
