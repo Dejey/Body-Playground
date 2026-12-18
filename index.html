@@ -1868,7 +1868,24 @@ const _hgDown = new THREE.Vector3(0, -1, 0);
 const FINGER_BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12],
   [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20], [5, 9], [9, 13], [13, 17]];
 const fingerR = (j) => (j <= 4 ? 0.017 : j >= 17 ? 0.012 : 0.0145);
-const FINGER_STALE_MS = 350;
+const FINGER_STALE_MS = 350;    // lost this long: the next reading starts fresh
+const FINGER_RELAX_MS = 1200;   // lost this long: relax into a resting hand
+const _fgF = new THREE.Vector3(), _fgQ = new THREE.Quaternion();
+// A resting, slightly curled hand (camera space, metres, y down), laid along
+// the forearm direction `dir`; side -1 = your left hand.
+const RELAXED_HAND = [[0,0,0],[.025,-.025,-.01],[.042,-.045,-.02],[.052,-.065,-.025],[.058,-.082,-.03],
+  [.025,-.09,0],[.027,-.12,-.012],[.027,-.138,-.03],[.026,-.15,-.048],
+  [.003,-.095,0],[.003,-.128,-.014],[.003,-.148,-.034],[.003,-.16,-.054],
+  [-.018,-.09,0],[-.02,-.12,-.014],[-.021,-.138,-.032],[-.021,-.15,-.05],
+  [-.036,-.08,0],[-.04,-.102,-.012],[-.042,-.116,-.027],[-.043,-.127,-.04]];
+const _fgDQ = new THREE.Quaternion();
+function relaxedHand(side, dir, boneLen) {
+  _fgDQ.setFromUnitVectors(_fgY, dir);
+  for (let j = 0; j < 21; j++) {
+    const [x, y, z] = RELAXED_HAND[j];
+    _fgR[j].set(-x * side, -y, -z).applyQuaternion(_fgDQ);
+  }
+}
 const _fgA = new THREE.Vector3(), _fgY = new THREE.Vector3(0, 1, 0);
 // Each finger as a chain from the wrist; boneLen[j] is the bone ending at j.
 const FINGER_CHAINS = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [0, 9, 10, 11, 12], [0, 13, 14, 15, 16], [0, 17, 18, 19, 20]];
@@ -1934,15 +1951,38 @@ function updateFingers(dt) {
     }
     const g = hand.fingers, ud = g.userData;
     const w = firstP.handW[side];
-    const live = settings.fingers && w && performance.now() - firstP.handAt[side] < FINGER_STALE_MS && hand.mesh.visible;
-    g.visible = !!live;
-    if (!live) { ud.fresh = false; ud.hasTarget = false; ud.hasPending = false; return; }
+    // Shown whenever the setting is on: a hand the camera loses for a moment
+    // keeps its last shape, and one unseen for a while relaxes.
+    g.visible = settings.fingers && hand.mesh.visible;
+    if (!g.visible) { ud.fresh = false; return; }
     for (const m of [...ud.joints, ...ud.bones]) if (m.material !== mat) m.material = mat;
+    // The hand turns with your forearm between readings (and while unseen),
+    // so it stays on your arm instead of freezing in mid-air.
+    const fore = limbs[i === 0 ? 2 : 4];   // lForearm / rForearm
+    _fgF.subVectors(hand.mesh.position, fore.mesh.position);
+    if (_fgF.lengthSq() > 1e-8) {
+      _fgF.normalize();
+      if (ud.foreDir) {
+        _fgQ.setFromUnitVectors(ud.foreDir, _fgF);
+        for (const set of [ud.target, ud.rel, ud.pending]) for (const v of set) v.applyQuaternion(_fgQ);
+      }
+      (ud.foreDir || (ud.foreDir = new THREE.Vector3())).copy(_fgF);
+    }
     // A new reading: camera's 3D hand space to ours (x mirrored, y up, z
     // toward you), measured from the wrist.
-    if (firstP.handAt[side] !== ud.lastAt) {
+    const seenAgo = w ? performance.now() - firstP.handAt[side] : Infinity;
+    if (w && firstP.handAt[side] !== ud.lastAt) {
+      // Back after being lost: take this reading as it is (no second look).
+      if (firstP.handAt[side] - ud.lastAt > FINGER_STALE_MS) { ud.hasTarget = false; ud.hasPending = false; }
       ud.lastAt = firstP.handAt[side];
       takeFingerReading(ud, w);
+    }
+    // Unseen for a while (or never): ease into a relaxed hand along the forearm.
+    if (seenAgo > FINGER_RELAX_MS || !ud.hasTarget) {
+      relaxedHand(i === 0 ? -1 : 1, ud.foreDir || _fgY, ud.boneLen);
+      const k = ud.hasTarget ? kOf(dt, 0.35) : 1;
+      for (let j = 0; j < 21; j++) ud.target[j].lerp(_fgR[j], k);
+      ud.hasTarget = true;
     }
     // Ease toward the accepted hand: small wobbles slowly, real moves fast.
     for (let j = 0; j < 21; j++) {
@@ -5627,9 +5667,9 @@ async function ensureHandModel() {
       },
       runningMode: "VIDEO",
       numHands: 2,
-      minHandDetectionConfidence: 0.6,
-      minHandPresenceConfidence: 0.6,
-      minTrackingConfidence: 0.6,
+      minHandDetectionConfidence: 0.5,
+      minHandPresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
     });
     firstP.cropLm = await HandLandmarker.createFromOptions(fileset, {
       baseOptions: {
@@ -5638,8 +5678,8 @@ async function ensureHandModel() {
       },
       runningMode: "IMAGE",
       numHands: 2,   // your other hand can be in the square too: pick by the wrist
-      minHandDetectionConfidence: 0.45,
-      minHandPresenceConfidence: 0.45,
+      minHandDetectionConfidence: 0.35,
+      minHandPresenceConfidence: 0.35,
     });
   } catch (e) {
     firstP.failed = true;
@@ -7701,9 +7741,10 @@ async function selftestV24() {
     updateFingers(1 / 60);
     const fg = hands[1].fingers;
     const tipUp = fg && fg.visible ? fg.userData.joints[8].position.y - hands[1].mesh.position.y : NaN;
-    firstP.handAt.right = 0;
-    updateFingers(1 / 60);
-    const hidAfter = !fg.visible;
+    firstP.handAt.right = performance.now() - 5000;   // lost for 5 s
+    for (let i = 0; i < 120; i++) updateFingers(1 / 60);
+    const keptWhenLost = fg.visible && fg.userData.joints[8].position.distanceTo(hands[1].mesh.position) > 0.08;
+    const hidAfter = keptWhenLost;
     // Glitches: a one-off wild reading doesn't show; a stretched finger stays
     // its learned length; a real new pose (two readings agree) comes through.
     const feedHand = (pts) => { firstP.handW.right = pts; firstP.handAt.right = performance.now() + Math.random(); for (let i = 0; i < 20; i++) updateFingers(1 / 60); };
@@ -7732,7 +7773,8 @@ async function selftestV24() {
     }
     out.fingerGuard = { spikeMm: Math.round(spike * 1000), tipBoneMm: Math.round(tipBone * 1000), moveMm: Math.round(moved * 1000) };
     stEl("st-fingers").click();
-    if (!(Math.abs(tipUp - 0.17) < 0.005) || !hidAfter || settings.fingers) throw new Error(`jointed fingers wrong: tip ${tipUp}, hid ${hidAfter}`);
+    updateFingers(1 / 60);
+    if (!(Math.abs(tipUp - 0.17) < 0.005) || !hidAfter || settings.fingers || fg.visible) throw new Error(`jointed fingers wrong: tip ${tipUp}, kept when lost ${hidAfter}, hidden when off ${!fg.visible}`);
     out.fingers = +(tipUp * 100).toFixed(1);
   }
 
@@ -8265,6 +8307,7 @@ if (params.has("demo")) {
     }
     if (params.has("blaster")) { toggleBlaster(); setInterval(() => { blaster.cool = 0; fireBlaster(); if (params.has("holdflash")) blaster.flashT = FLASH_TIME * 0.9; }, params.has("holdflash") ? 40 : 400); }
     if (params.has("phones")) { look.phones = true; applyLook(); }
+    if (params.has("fingers")) settings.fingers = true;
     if (params.has("fingerdemo")) {
       // A made-up hand (camera space, metres, y down) curling and opening.
       settings.fingers = true;
