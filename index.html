@@ -2602,7 +2602,11 @@ const _rootMid = new THREE.Vector3(), _rootShift = new THREE.Vector3();
 function steadyRoot(pts, w, dt) {
   _rootMid.addVectors(pts[L.L_SHOULDER], pts[L.R_SHOULDER]).multiplyScalar(0.5);
   if (!rootHold.have || w <= 0) { rootHold.v.copy(_rootMid); rootHold.have = true; return; }
-  rootHold.v.lerp(_rootMid, adaptK(dt, rootHold.v.distanceTo(_rootMid), 0.02, 0.07, 0.2, 0.02));
+  const kXY = adaptK(dt, Math.hypot(rootHold.v.x - _rootMid.x, rootHold.v.y - _rootMid.y), 0.02, 0.07, 0.2, 0.02);
+  const kZ = adaptK(dt, Math.abs(rootHold.v.z - _rootMid.z), 0.05, 0.18, 0.3, 0.04);   // depth is the noisiest
+  rootHold.v.x += (_rootMid.x - rootHold.v.x) * kXY;
+  rootHold.v.y += (_rootMid.y - rootHold.v.y) * kXY;
+  rootHold.v.z += (_rootMid.z - rootHold.v.z) * kZ;
   _rootShift.subVectors(rootHold.v, _rootMid).multiplyScalar(w);
   for (const p of pts) p.add(_rootShift);
 }
@@ -2611,6 +2615,67 @@ function steadyRoot(pts, w, dt) {
 function scaleReach(pts, root, chain) {
   const rz = pts[root].z;
   for (const i of chain) pts[i].z = rz + (pts[i].z - rz) * DEPTH_REACH_SCALE;
+}
+
+// Close to the camera, the model's 3D estimate is much noisier than what the
+// camera actually sees (measured on a real recording: the nose moved 2-4 mm a
+// frame in the picture but 9-17 mm in 3D, and depth jumped ~5 cm a frame, in
+// one-frame spikes that snap back).
+//
+// 1) Depth spikes: each joint's depth (and the body's) is the middle of its
+//    last three readings — one-frame spikes vanish, real moves arrive one
+//    frame later, in depth only.
+const Z_DESPIKE = [L.NOSE, 1, L.L_EYE, 3, 4, L.R_EYE, 6,
+  L.L_EAR, L.R_EAR, 9, 10, L.L_ELBOW, L.R_ELBOW, L.L_WRIST, L.R_WRIST,
+  L.L_PINKY, L.R_PINKY, L.L_INDEX, L.R_INDEX, L.L_THUMB, L.R_THUMB];
+const zHist = { root: [], j: {} };
+const med3 = (a, b, c) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+function despikeDepth(pts) {
+  const rootZ = (pts[L.L_SHOULDER].z + pts[L.R_SHOULDER].z) / 2;
+  const h = zHist.root;
+  h.push(rootZ); if (h.length > 3) h.shift();
+  const rootFix = h.length === 3 ? med3(h[0], h[1], h[2]) - rootZ : 0;
+  for (const p of pts) p.z += rootFix;
+}
+// Per joint, after crossed arms have had their left/right labels sorted out
+// (a swapped frame would otherwise mix the two arms' histories).
+function despikeJoints(pts) {
+  const base = (pts[L.L_SHOULDER].z + pts[L.R_SHOULDER].z) / 2;
+  for (const i of Z_DESPIKE) {
+    const rel = pts[i].z - base, hj = zHist.j[i] || (zHist.j[i] = []);
+    hj.push(rel); if (hj.length > 3) hj.shift();
+    if (hj.length === 3) pts[i].z = base + med3(hj[0], hj[1], hj[2]);
+  }
+}
+// 2) Head up close: its side-to-side and up-down placement comes from the
+//    camera picture (relative to the shoulders, scaled by your shoulder
+//    width), not the noisy 3D guess. Far away the head is a few pixels, so
+//    there the 3D estimate stays in charge.
+const HEAD_POINTS = [L.NOSE, 1, L.L_EYE, 3, 4, L.R_EYE, 6, L.L_EAR, L.R_EAR, 9, 10];
+const picScale = { k: 1, have: false };
+function headFromPicture(pts, vis, norm, dt) {
+  if (!norm || !norm[L.L_SHOULDER] || !norm[L.R_SHOULDER] || !norm[L.NOSE]) return;
+  const nL = norm[L.L_SHOULDER], nR = norm[L.R_SHOULDER];
+  const imgW = Math.abs(nL.x - nR.x), worldW = Math.abs(pts[L.L_SHOULDER].x - pts[L.R_SHOULDER].x);
+  if (imgW > 0.08 && vis[L.L_SHOULDER] >= VIS_HIGH && vis[L.R_SHOULDER] >= VIS_HIGH) {
+    const k = clampTo(worldW / imgW, 0.3, 3);
+    picScale.k = picScale.have ? picScale.k + (k - picScale.k) * kOf(dt, 1) : k;
+    picScale.have = true;
+  }
+  if (!picScale.have) return;
+  const near = clampTo((imgW - 0.12) / 0.1, 0, 1);   // full from shoulders 22% of the picture wide
+  if (near <= 0) return;
+  const aspect = replayAspect || (video.videoWidth || 16) / (video.videoHeight || 9);
+  const sx = (nL.x + nR.x) / 2, sy = (nL.y + nR.y) / 2;
+  const mx = (pts[L.L_SHOULDER].x + pts[L.R_SHOULDER].x) / 2, my = (pts[L.L_SHOULDER].y + pts[L.R_SHOULDER].y) / 2;
+  for (const i of HEAD_POINTS) {
+    const n = norm[i];
+    if (!n || vis[i] < VIS_HIGH || outOfFrame(n)) continue;
+    const x = mx - (n.x - sx) * picScale.k;                       // local x is mirrored
+    const y = my + verticalSign * (n.y - sy) / aspect * picScale.k;
+    pts[i].x += (x - pts[i].x) * near;
+    pts[i].y += (y - pts[i].y) * near;
+  }
 }
 
 const EDGE_MARGIN = 0.08;   // of the picture
@@ -2656,6 +2721,8 @@ function landmarksToLocalSpace(worldLandmarks, vis, dt, norm) {
   // Torso twist on true depth first, then the reach boost on limbs only. This
   // used to scale EVERY joint's depth about the hips — the torso included — so
   // each small twist, real or a depth glitch, showed up 1.7x bigger.
+  despikeDepth(pts);
+  headFromPicture(pts, vis, norm, dt);
   steadyTwist(pts, "sh", L.L_SHOULDER, L.R_SHOULDER, ARM_CHAIN_L, ARM_CHAIN_R);
   steadyTwist(pts, "hip", L.L_HIP, L.R_HIP, LEG_CHAIN_L, LEG_CHAIN_R);
   scaleReach(pts, L.L_SHOULDER, ARM_CHAIN_L);
@@ -2811,6 +2878,7 @@ function unswapArms(raw, vis) {
 
 function conditionLandmarks(raw, vis, dt) {
   if (accepted) unswapArms(raw, vis);
+  despikeJoints(raw);
   if (accepted) {
     for (let i = 0; i < raw.length; i++) {
       const maxStep = (FAST_JOINTS.has(i) ? JOINT_SPEED_FAST : JOINT_SPEED_CORE) * dt;
@@ -2878,6 +2946,7 @@ function resetTracking() {
   twistHist.hip.length = 0;
   resetLegCopy();
   rootHold.have = false;
+  zHist.root.length = 0; zHist.j = {};
   stopKinematicBodies();
 }
 
@@ -6761,6 +6830,12 @@ async function runReplay(url) {
     recordPose(result, 1000 + f.t);   // ?replay=…&rec also exercises the recorder
     if (!processPose(result, 1000 + f.t)) continue;
     updateAvatarFromLandmarks(smoothed, poseDt, true);
+    if (params.has("dump")) {
+      const q = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 1000)).join(",");
+      const nn = f.n || [];
+      const nv = (j) => nn[j] ? `${Math.round(nn[j][0] * 100)},${Math.round(nn[j][1] * 100)}` : "-,-";
+      console.info(`DUMP ${f.t}|${q(smoothed[L.NOSE])}|${q(headMesh.position)}|${q(smoothed[L.L_WRIST])}|${q(smoothed[L.R_WRIST])}|${q(smoothed[L.L_SHOULDER])}|${f.w[15][3]},${f.w[16][3]}|${nv(15)}|${nv(16)}`);
+    }
     for (const k in keys) {
       out[k].push(smoothed[keys[k]].clone());
       const q = f.w[keys[k]];
