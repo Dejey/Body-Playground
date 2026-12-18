@@ -389,6 +389,18 @@
   <div class="cp-label">Hat color</div>
   <div class="cp-swatches" id="cp-hat-colors"></div>
 
+  <div class="cp-label">Top</div>
+  <div class="cp-hats cp-clothes" id="cp-tops"></div>
+  <div class="cp-swatches" id="cp-top-colors"></div>
+
+  <div class="cp-label">Bottom</div>
+  <div class="cp-hats cp-clothes" id="cp-bottoms"></div>
+  <div class="cp-swatches" id="cp-bottom-colors"></div>
+
+  <div class="cp-label">Shoes</div>
+  <div class="cp-hats cp-clothes" id="cp-shoes"></div>
+  <div class="cp-swatches" id="cp-shoes-colors"></div>
+
   <div class="cp-label">Skin</div>
   <div class="cp-swatches" id="cp-skins"></div>
 
@@ -1550,7 +1562,8 @@ loadMap(savedMap, false);   // deferred from above: needs setClub()
 const HEAD_R = 0.13;
 const LOOK_KEY = "bodyPlaygroundLook";
 
-const DEFAULT_LOOK = { char: "billy", hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100, phones: false, phonesColor: "#ff3b7a" };
+const DEFAULT_LOOK = { char: "billy", hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100, phones: false, phonesColor: "#ff3b7a",
+  top: "none", topColor: "#ff5a5a", bottom: "none", bottomColor: "#2f4a7a", shoes: "none", shoesColor: "#f5f7ff" };
 const look = { ...DEFAULT_LOOK };
 
 // ---------------------------------------------------------------------------
@@ -1676,6 +1689,68 @@ function dressCharacter(target, kind) {
     m.metalness = c.metal ? metal : 0;
     m.roughness = c.metal ? 0.35 : m === target.skinMat ? 0.4 : 0.5;
     m.needsUpdate = true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Clothes: a cloth layer just over the body tubes they cover (so they bend
+// with you), plus a hood on the hoodie and a belt with trousers.
+// ---------------------------------------------------------------------------
+const TOP_KINDS = [["none", "None"], ["tee", "T-shirt"], ["long", "Long sleeve"], ["tank", "Tank top"], ["hoodie", "Hoodie"]];
+const BOTTOM_KINDS = [["none", "None"], ["shorts", "Shorts"], ["pants", "Pants"]];
+const SHOE_KINDS = [["none", "None"], ["sneakers", "Sneakers"], ["boots", "Boots"]];
+const CLOTH_COLORS = ["#ff5a5a", "#f5f7ff", "#1c2030", "#2f4a7a", "#39d98a", "#ffb84f", "#b06bff", "#8a5a2b"];
+const CLOTH_COVER = {
+  tee: ["torso", "lUpperArm", "rUpperArm"],
+  long: ["torso", "lUpperArm", "rUpperArm", "lForearm", "rForearm"],
+  tank: ["torso"],
+  hoodie: ["torso", "lUpperArm", "rUpperArm", "lForearm", "rForearm"],
+  shorts: ["lThigh", "rThigh"],
+  pants: ["lThigh", "rThigh", "lShin", "rShin"],
+  sneakers: ["lFoot", "rFoot"],
+  boots: ["lFoot", "rFoot", "lShin", "rShin"],
+};
+const kindOk = (list, v) => list.some(([k]) => k === v);
+function dressClothes(target, l) {
+  const mats = target.clothMats || (target.clothMats = {
+    top: new THREE.MeshStandardMaterial({ roughness: 0.85 }),
+    bottom: new THREE.MeshStandardMaterial({ roughness: 0.8 }),
+    shoes: new THREE.MeshStandardMaterial({ roughness: 0.6 }),
+    belt: new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.6 }),
+    sole: new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 0.7 }),
+  });
+  mats.top.color.set(l.topColor); mats.bottom.color.set(l.bottomColor); mats.shoes.color.set(l.shoesColor);
+  // Which layer covers each tube; boots win over pants on the shins.
+  const layer = {};
+  for (const [slot, kind] of [["top", l.top], ["bottom", l.bottom], ["shoes", l.shoes]]) {
+    for (const name of CLOTH_COVER[kind] || []) if (!layer[name] || slot === "shoes") layer[name] = slot;
+  }
+  for (const sg of target.segs) {
+    const mesh = sg.mesh, ud = mesh.userData;
+    if (ud.cloth) { mesh.remove(ud.cloth); disposeTree(ud.cloth); ud.cloth = null; }
+    const slot = layer[sg.seg.name] || (sg.seg.kind === "torso" ? layer.torso : null);
+    if (!slot) continue;
+    const g = new THREE.Group();
+    const r = sg.seg.thickness / 2;
+    const extra = slot === "shoes" ? 0.014 : 0.008;
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(r + extra, 0.3, 4, 12), mats[slot]);
+    sleeve.castShadow = true;
+    g.add(sleeve);
+    if (sg.seg.kind === "torso" && l.bottom !== "none") {
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(r + 0.012, 0.011, 8, 32), mats.belt);
+      belt.rotation.x = Math.PI / 2; belt.position.y = 0.15; g.add(belt);
+    }
+    mesh.add(g);
+    ud.cloth = g;
+  }
+  // A hood hangs at the back of the head.
+  if (target.hood) { target.head.remove(target.hood); disposeTree(target.hood); target.hood = null; }
+  if (l.top === "hoodie") {
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.148, 24, 14, Math.PI * 1.08, Math.PI * 0.84, 0.3, Math.PI * 0.6), mats.top);
+    hood.material.side = THREE.DoubleSide;
+    hood.position.set(0, -0.015, -0.012);
+    target.hood = hood;
+    target.head.add(hood);
   }
 }
 
@@ -1819,6 +1894,7 @@ function rebuildHat() {
 const myDress = { head: headMesh, segs: limbs, bodyMat: avatarMat, skinMat: jointMat, charHead: null };
 function applyLook() {
   dressCharacter(myDress, look.char);
+  dressClothes(myDress, look);
   if (blasterReady && blaster.held) equipWeapon();
   jointMat.color.set(look.skin);
   avatarMat.color.set(look.body);
@@ -1844,6 +1920,10 @@ function loadLook() {
     if (!saved.solid && look.opacity === 90) look.opacity = 100;
     look.phones = look.phones === true;
     if (!CHARACTERS[look.char]) look.char = DEFAULT_LOOK.char;
+    if (!kindOk(TOP_KINDS, look.top)) look.top = "none";
+    if (!kindOk(BOTTOM_KINDS, look.bottom)) look.bottom = "none";
+    if (!kindOk(SHOE_KINDS, look.shoes)) look.shoes = "none";
+    for (const k of ["topColor", "bottomColor", "shoesColor"]) if (!/^#[0-9a-f]{6}$/i.test(look[k])) look[k] = DEFAULT_LOOK[k];
     if (!/^#[0-9a-f]{6}$/i.test(look.phonesColor)) look.phonesColor = DEFAULT_LOOK.phonesColor;
   } catch (e) { /* ignore malformed */ }
 }
@@ -1855,7 +1935,25 @@ const swatchGroups = [
   { el: document.getElementById("cp-hat-colors"), colors: HAT_COLORS, key: "hatColor" },
   { el: document.getElementById("cp-skins"), colors: SKIN_COLORS, key: "skin" },
   { el: document.getElementById("cp-bodies"), colors: BODY_COLORS, key: "body" },
+  { el: document.getElementById("cp-top-colors"), colors: CLOTH_COLORS, key: "topColor" },
+  { el: document.getElementById("cp-bottom-colors"), colors: CLOTH_COLORS, key: "bottomColor" },
+  { el: document.getElementById("cp-shoes-colors"), colors: CLOTH_COLORS, key: "shoesColor" },
 ];
+const clothRows = [
+  { el: document.getElementById("cp-tops"), kinds: TOP_KINDS, key: "top" },
+  { el: document.getElementById("cp-bottoms"), kinds: BOTTOM_KINDS, key: "bottom" },
+  { el: document.getElementById("cp-shoes"), kinds: SHOE_KINDS, key: "shoes" },
+];
+for (const row of clothRows) {
+  for (const [kind, label] of row.kinds) {
+    const b = document.createElement("button");
+    b.className = "cp-hat";
+    b.dataset.kind = kind;
+    b.textContent = label;
+    b.addEventListener("click", () => { look[row.key] = kind; applyLook(); });
+    row.el.appendChild(b);
+  }
+}
 
 const charsEl = document.getElementById("cp-chars");
 for (const key of CHAR_KEYS) {
@@ -1902,6 +2000,7 @@ opacityEl.addEventListener("input", () => { look.opacity = +opacityEl.value; app
 function syncPanel() {
   for (const b of charsEl.children) b.classList.toggle("active", b.dataset.char === look.char);
   for (const b of hatsEl.children) b.classList.toggle("active", b.dataset.hat === look.hat);
+  for (const row of clothRows) for (const b of row.el.children) b.classList.toggle("active", b.dataset.kind === look[row.key]);
   for (const group of swatchGroups) {
     const current = look[group.key].toLowerCase();
     for (const b of group.el.children) {
@@ -5845,7 +5944,8 @@ function acceptCall(call, initiated = false) {
 }
 
 function lookForNet() {
-  return { char: look.char, hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body, phones: !!look.phones, phonesColor: look.phonesColor };
+  return { char: look.char, hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body, phones: !!look.phones, phonesColor: look.phonesColor,
+    top: look.top, topColor: look.topColor, bottom: look.bottom, bottomColor: look.bottomColor, shoes: look.shoes, shoesColor: look.shoesColor };
 }
 
 function sanitizeLook(l) {
@@ -5858,6 +5958,12 @@ function sanitizeLook(l) {
     body: hex(l && l.body, DEFAULT_LOOK.body),
     phones: !!(l && l.phones === true),
     phonesColor: hex(l && l.phonesColor, DEFAULT_LOOK.phonesColor),
+    top: kindOk(TOP_KINDS, l && l.top) ? l.top : "none",
+    bottom: kindOk(BOTTOM_KINDS, l && l.bottom) ? l.bottom : "none",
+    shoes: kindOk(SHOE_KINDS, l && l.shoes) ? l.shoes : "none",
+    topColor: hex(l && l.topColor, DEFAULT_LOOK.topColor),
+    bottomColor: hex(l && l.bottomColor, DEFAULT_LOOK.bottomColor),
+    shoesColor: hex(l && l.shoesColor, DEFAULT_LOOK.shoesColor),
   };
 }
 
@@ -5907,6 +6013,7 @@ function setRemoteLook(p, l) {
   p.rig.bodyMat.color.set(p.look.body);
   p.rig.skinMat.color.set(p.look.skin);
   dressCharacter(p.rig, p.look.char);
+  dressClothes(p.rig, p.look);
   setRemoteHat(p);
 }
 
@@ -5973,6 +6080,7 @@ function ensureRig(p) {
   scene.add(group);
   setNameTag(p);
   dressCharacter(p.rig, lk.char);
+  dressClothes(p.rig, lk);
   setRemoteHat(p);
   if (p.paint) p.paintLoad = paintFromData(face.paint, p.paint);
   setFacePlain(face, !!p.plain);
@@ -6965,6 +7073,28 @@ async function selftestV24() {
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("weapon didn't go back");
   out.weapons = weaponShots;
 
+  // Clothes: each choice adds cloth over the right tubes, boots beat pants on
+  // the shins, the hoodie has a hood, junk from friends is ignored.
+  {
+    const clothOn = () => limbs.filter((l) => l.mesh.userData.cloth).map((l) => l.seg.name).sort().join(",");
+    document.querySelector('#cp-tops [data-kind="tee"]').click();
+    document.querySelector('#cp-bottoms [data-kind="pants"]').click();
+    document.querySelector('#cp-shoes [data-kind="boots"]').click();
+    T.step(2, 0);
+    if (clothOn() !== "lFoot,lShin,lThigh,lUpperArm,rFoot,rShin,rThigh,rUpperArm,torso") throw new Error(`wrong clothes: ${clothOn()}`);
+    const shin = limbs.find((l) => l.seg.name === "lShin");
+    if (shin.mesh.userData.cloth.children[0].material !== myDress.clothMats.shoes) throw new Error("boots should cover the shins");
+    document.querySelector('#cp-tops [data-kind="hoodie"]').click();
+    if (!myDress.hood || myDress.hood.parent !== headMesh) throw new Error("hoodie has no hood");
+    document.querySelector('#cp-top-colors [data-color]').click();
+    if (myDress.clothMats.top.color.getHexString() !== CLOTH_COLORS[0].slice(1)) throw new Error("top colour didn't apply");
+    const bad = sanitizeLook({ top: "cape", bottom: "__proto__", shoes: "boots", topColor: "red" });
+    if (bad.top !== "none" || bad.bottom !== "none" || bad.shoes !== "boots" || bad.topColor !== DEFAULT_LOOK.topColor) throw new Error("friend's clothes not checked");
+    for (const row of clothRows) row.el.querySelector('[data-kind="none"]').click();
+    if (clothOn() || myDress.hood) throw new Error("clothes didn't come off");
+    out.clothes = true;
+  }
+
   // Face model head turn: picks the axis flip that agrees with the body's
   // rough turn, then follows the face's own (precise) reading.
   {
@@ -7429,6 +7559,7 @@ if (params.has("demo")) {
     }
     if (params.has("blaster")) { toggleBlaster(); setInterval(() => { blaster.cool = 0; fireBlaster(); if (params.has("holdflash")) blaster.flashT = FLASH_TIME * 0.9; }, params.has("holdflash") ? 40 : 400); }
     if (params.has("phones")) { look.phones = true; applyLook(); }
+    if (params.has("outfit")) { const [t, b, sh] = params.get("outfit").split(","); Object.assign(look, { top: t || "none", bottom: b || "none", shoes: sh || "none" }); if (params.has("tc")) look.topColor = "#" + params.get("tc"); applyLook(); }
     if (CHARACTERS[params.get("char")]) { const c = CHARACTERS[params.get("char")]; look.char = params.get("char"); look.skin = c.skin; look.body = c.body; applyLook(); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);

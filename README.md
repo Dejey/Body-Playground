@@ -24,7 +24,7 @@ It needs internet: three.js, cannon-es, MediaPipe and PeerJS load from CDNs.
 
 | Key | What it does |
 | --- | --- |
-| K | Avatar: pick a character (Billy, Boney, Bob, Bingo), hats, colours |
+| K | Avatar: pick a character (Billy, Boney, Bob, Bingo), clothes (tops, bottoms, shoes), hats, colours |
 | M | Switch map |
 | I | Insert things: balls, crates, balloons, signs, your own pictures |
 | 1–8 | Drop an item; Ctrl+Z undoes |
