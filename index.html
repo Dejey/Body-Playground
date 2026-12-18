@@ -2903,7 +2903,47 @@ function detectFrame(nowMs) {
 
   const result = poseLandmarker.detectForVideo(video, nowMs);
   drawCamOverlay(result);
+  recordPose(result, nowMs);
+  return processPose(result, nowMs);
+}
 
+// ?rec — record 15 s of the body tracker's raw output and save it as a file,
+// so tracking problems can be replayed and tuned on real data (?replay=file).
+const rec = { on: params.has("rec"), frames: [], t0: 0, done: false, el: null };
+const REC_SECONDS = 15;
+let replayAspect = 0;
+function recordPose(result, nowMs) {
+  if (!rec.on || rec.done) return;
+  const w = result.worldLandmarks && result.worldLandmarks[0], n = result.landmarks && result.landmarks[0];
+  if (!rec.el) {
+    rec.el = document.createElement("div");
+    rec.el.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:30;background:#ff3b7a;color:#fff;" +
+      "font:700 15px system-ui,sans-serif;padding:10px 16px;border-radius:10px;text-align:center;max-width:90vw";
+    document.body.appendChild(rec.el);
+  }
+  if (!w) { if (!rec.frames.length) rec.el.textContent = "Recording starts when the camera sees you\u2026"; return; }
+  if (!rec.frames.length) rec.t0 = nowMs;
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  rec.frames.push({ t: Math.round(nowMs - rec.t0),
+    w: w.map((q) => [r4(q.x), r4(q.y), r4(q.z), r4(q.visibility ?? 1)]),
+    n: n ? n.map((q) => [r4(q.x), r4(q.y), r4(q.z), r4(q.visibility ?? 1)]) : null });
+  const left = REC_SECONDS - (nowMs - rec.t0) / 1000;
+  rec.el.textContent = `\u25CF Recording your tracking \u2014 ${Math.ceil(left)} s. Stand close like when it jitters: ` +
+    "hold still a few seconds, then move your head and hands a little.";
+  if (left > 0) return;
+  rec.done = true;
+  const blob = new Blob([JSON.stringify({ v: 1, aspect: (video.videoWidth || 16) / (video.videoHeight || 9), frames: rec.frames })], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "body-playground-tracking.json";
+  document.body.appendChild(a); a.click(); a.remove();
+  console.info(`REC SAVED ${rec.frames.length} frames`);
+  rec.el.style.background = "#2c9c5a";
+  rec.el.textContent = `Done \u2014 saved body-playground-tracking.json (${rec.frames.length} frames) to your Downloads.`;
+  setTimeout(() => rec.el.remove(), 8000);
+}
+
+function processPose(result, nowMs) {
   if (result.worldLandmarks && result.worldLandmarks[0]) {
     poseDt = lastPoseMs ? Math.min(Math.max((nowMs - lastPoseMs) / 1000, 1 / 120), 1 / 8) : 1 / 30;
     lastPoseMs = nowMs;
@@ -2914,7 +2954,7 @@ function detectFrame(nowMs) {
 
     const world = result.worldLandmarks[0];
     const vis = visibilities(result, world.length);
-    const aspect = (video.videoWidth || 16) / (video.videoHeight || 9);
+    const aspect = replayAspect || (video.videoWidth || 16) / (video.videoHeight || 9);
     const norm = result.landmarks && result.landmarks[0];
     // Jump measurement runs first: landmarksToLocalSpace freezes its ground
     // adaptation while airborne, so it needs this frame's jumpAir, not last's.
@@ -6691,7 +6731,56 @@ async function selftestV24() {
 
 scriptReady = true;   // everything above has run: saved maps can place their items now
 
-if (location.search.includes("selftest")) {
+// ?replay=<file> — feed a ?rec recording through the tracking and report how
+// much the head and hands shake (second difference, mm per frame: big for
+// jitter, small for smooth moves) and how far they lag the raw input.
+async function runReplay(url) {
+  const data = await (await fetch(url)).json();
+  replayAspect = data.aspect || 16 / 9;
+  const P = (a) => a && a.map((q) => ({ x: q[0], y: q[1], z: q[2], visibility: q[3] }));
+  const keys = { head: L.NOSE, lHand: L.L_WRIST, rHand: L.R_WRIST };
+  const out = {}, raw = {};
+  for (const k in keys) { out[k] = []; raw[k] = []; }
+  const vis = {};
+  for (const k in keys) vis[k] = [];
+  haveTracking = false;
+  for (const f of data.frames) {
+    const result = { worldLandmarks: [P(f.w)], landmarks: f.n ? [P(f.n)] : [] };
+    recordPose(result, 1000 + f.t);   // ?replay=…&rec also exercises the recorder
+    if (!processPose(result, 1000 + f.t)) continue;
+    updateAvatarFromLandmarks(smoothed, poseDt, true);
+    for (const k in keys) {
+      out[k].push(smoothed[keys[k]].clone());
+      const q = f.w[keys[k]];
+      raw[k].push(new THREE.Vector3(-q[0], verticalSign * q[1], -q[2]));
+      vis[k].push(q[3]);
+    }
+  }
+  const jit = (arr) => { let s = 0; for (let i = 1; i < arr.length - 1; i++) s += arr[i].clone().multiplyScalar(2).sub(arr[i - 1]).sub(arr[i + 1]).length(); return s / Math.max(1, arr.length - 2) * 500; };
+  // Lag: the shift (in frames) that best lines the output up with the raw input.
+  const lagOf = (o, r) => {
+    let best = 0, bestErr = Infinity;
+    for (let d = 0; d <= 12; d++) {
+      let e = 0, n = 0;
+      for (let i = 20; i + d < o.length; i++) {
+        const a = o[i + d].clone().sub(o[i + d - 1]), b = r[i].clone().sub(r[i - 1]);
+        e += a.distanceTo(b); n++;
+      }
+      if (n && e / n < bestErr) { bestErr = e / n; best = d; }
+    }
+    return best;
+  };
+  const rep = { frames: data.frames.length };
+  for (const k in keys) {
+    const v = vis[k].reduce((a, b) => a + b, 0) / Math.max(1, vis[k].length);
+    rep[k] = { rawJitterMm: +jit(raw[k]).toFixed(1), shownJitterMm: +jit(out[k]).toFixed(1), lagFrames: lagOf(out[k], raw[k]), avgVis: +v.toFixed(2) };
+  }
+  console.info("REPLAY " + JSON.stringify(rep));
+}
+
+if (params.has("replay")) {
+  runReplay(params.get("replay")).catch((e) => console.info("REPLAY FAIL " + e.message));
+} else if (location.search.includes("selftest")) {
   setTimeout(async () => {
     try {
       const savedJumps = jumpsEnabled;
@@ -6834,7 +6923,7 @@ if (params.has("demo")) {
     if (SIDE_PANELS.includes(params.get("panel") + "-panel")) toggleSidePanel(params.get("panel") + "-panel");
     animate();
   }, 300);
-} else {
+} else if (!params.has("replay")) {
   boot();
 }
 </script>

@@ -4,3 +4,5 @@ releases/
 next/
 *.log
 __pycache__/
+# Tracking recordings (?rec) are your own body data: keep them local.
+dev/recordings/
