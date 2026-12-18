@@ -1563,7 +1563,7 @@ const CHARACTERS = {
   boney: { label: "Boney", era: "Halloween age", skin: "#efe8d4", body: "#e3d9bf",
     thin: { torso: 0.24, arm: 0.5, leg: 0.45, foot: 0.8 } },
   bob: { label: "Bob", era: "Futuristic age", skin: "#e3e9f2", body: "#b4c0d0", metal: true },
-  bingo: { label: "Bingo", era: "Old age", skin: "#f1c7a3", body: "#6e5643" },
+  bingo: { label: "Bingo", era: "Old age", skin: "#f1c7a3", body: "#6e5643" },   // 1920s, not old himself
 };
 const CHAR_KEYS = Object.keys(CHARACTERS);
 const charOf = (k) => CHARACTERS[k] || CHARACTERS.billy;
@@ -1577,7 +1577,7 @@ function charMats() {
     chrome: std(0xd7dee8, { metalness: 0.55, roughness: 0.3 }),
     glow: new THREE.MeshBasicMaterial({ color: 0x39e6ff, toneMapped: false, side: THREE.DoubleSide }),
     redGlow: new THREE.MeshBasicMaterial({ color: 0xff3355, toneMapped: false }),
-    hair: std(0xf2f1ea, { roughness: 0.9 }),
+    hair: std(0x2a1b12, { roughness: 0.35 }),   // slicked back
     frame: std(0x3b2a18, { metalness: 0.3, roughness: 0.4 }),
     bowtie: std(0xb3202a, { roughness: 0.6 }),
   });
@@ -1610,20 +1610,16 @@ function buildCharHead(kind) {
       add(new THREE.TorusGeometry(0.024, 0.0045, 8, 24), M.glow, side * 0.141, -0.005, 0).rotation.y = Math.PI / 2;
     }
   } else if (kind === "bingo") {
-    // Round glasses, a white mustache, white tufts of hair and a bow tie.
+    // Dark hair slicked back with a side part, and a red bow tie.
+    const hair = add(new THREE.SphereGeometry(0.137, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.46), M.hair, 0, 0.004, -0.006);
+    hair.rotation.x = -0.32;
+    const swoop = add(new THREE.SphereGeometry(0.05, 14, 10), M.hair, -0.045, 0.105, 0.06);
+    swoop.scale.set(1.5, 0.42, 1);
+    swoop.rotation.z = 0.25;
     for (const side of [-1, 1]) {
-      g.add(onHead(new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.0035, 8, 28), M.frame), side * 0.045, -0.015, 0.006));
-      const tash = add(new THREE.SphereGeometry(0.03, 14, 10), M.hair, side * 0.024, -0.051, 0.115);
-      tash.scale.set(1.15, 0.4, 0.55);
-      tash.rotation.z = -side * 0.35;
-      const tuft = add(new THREE.SphereGeometry(0.05, 14, 10), M.hair, side * 0.11, 0.005, -0.04);
-      tuft.scale.set(0.55, 0.95, 1.05);
       const tie = add(new THREE.ConeGeometry(0.03, 0.055, 4), M.bowtie, side * 0.03, -0.175, 0.125);
       tie.rotation.z = side * Math.PI / 2;
     }
-    add(new THREE.CylinderGeometry(0.003, 0.003, 0.03, 6), M.frame, 0, -0.01, 0.132).rotation.z = Math.PI / 2;
-    const back = add(new THREE.SphereGeometry(0.06, 14, 10), M.hair, 0, -0.025, -0.105);
-    back.scale.set(1.35, 0.7, 0.55);
     add(new THREE.SphereGeometry(0.016, 10, 8), M.bowtie, 0, -0.175, 0.125);
   }
   return g;
@@ -1813,6 +1809,7 @@ function rebuildHat() {
 const myDress = { head: headMesh, segs: limbs, bodyMat: avatarMat, skinMat: jointMat, charHead: null };
 function applyLook() {
   dressCharacter(myDress, look.char);
+  if (blasterReady && blaster.held) equipWeapon();
   jointMat.color.set(look.skin);
   avatarMat.color.set(look.body);
   for (const m of [avatarMat, jointMat]) {
@@ -2028,6 +2025,7 @@ function headQuat(lm, out) {
   return out.multiply(_hPitch);
 }
 const _quat = new THREE.Quaternion();
+const _hBodyQ = new THREE.Quaternion();
 
 let smoothed = null;
 let haveTracking = false;
@@ -2147,11 +2145,15 @@ function updateAvatarFromLandmarks(lm, dt, updateVel) {
     if (_face.z < 0) _face.negate();
     headYaw = Math.atan2(_face.x, _face.z);
   }
-  // The head itself turns now; face and hat ride on it.
-  if (!headQuat(lm, _hQ)) _hQ.setFromAxisAngle(YAXIS, headYaw);
-  // Ears and nose are noisy: small wobbles ease out, real turns come through fast.
+  // The head itself turns now; face and hat ride on it. From the face model
+  // when it sees you (precise), else from the body model's ears and nose.
+  const bodyQ = headQuat(lm, _hQ) ? _hBodyQ.copy(_hQ) : null;
+  const fromFace = faceHeadFresh() && faceHeadQ(bodyQ, _hQ);
+  auto.headFromFace = fromFace;
+  if (!fromFace && !bodyQ) _hQ.setFromAxisAngle(YAXIS, headYaw);
+  // Small wobbles ease out, real turns come through fast.
   const headErr = headMesh.quaternion.angleTo(_hQ) * 180 / Math.PI;
-  headMesh.quaternion.slerp(_hQ, updateVel ? adaptK(dt, headErr, 2, 12, 0.25, 0.05) : 1);
+  headMesh.quaternion.slerp(_hQ, updateVel ? (fromFace ? adaptK(dt, headErr, 1, 8, 0.1, 0.025) : adaptK(dt, headErr, 2, 12, 0.25, 0.05)) : 1);
   if (hatGroup) hatGroup.rotation.y = 0;
   if (localFace) localFace.group.rotation.y = 0;
 }
@@ -3593,7 +3595,11 @@ function setFacePlain(face, plain) {
 
 // What the face model reads off your real face, 0-1 each. Your left eye is
 // the avatar's left eye (it faces you, like a person would).
-const EXPR_KEYS = ["smile", "frown", "jaw", "blinkL", "blinkR", "browIn", "browDown", "browUp", "tongue"];
+const EXPR_KEYS = ["smile", "frown", "jaw", "blinkL", "blinkR", "browIn", "browDown", "browUp", "tongue",
+  // Per side and finer detail: a one-sided smile, one eyebrow up, wide or
+  // squinting eyes, pursed lips, the mouth pulled sideways, where you look.
+  "smileL", "smileR", "browDownL", "browDownR", "browUpL", "browUpR", "wideL", "wideR", "squintL", "squintR",
+  "pucker", "mouthL", "mouthR", "lookL", "lookR", "lookUp", "lookDown"];
 
 function buildFace() {
   const group = new THREE.Group();
@@ -3650,7 +3656,9 @@ function animateFace(face, level, dt, expr) {
   for (const key of EXPR_KEYS) {
     // Twitches in the readings ease out; a real blink or grin snaps in.
     const d = (expr ? expr[key] || 0 : 0) - ex[key];
-    ex[key] += d * (key.startsWith("blink") ? kOf(dt, 0.025) : adaptK(dt, d, 0.06, 0.3, 0.18, 0.04));
+    ex[key] += d * (key.startsWith("blink") ? kOf(dt, 0.025)
+      : key.startsWith("look") ? adaptK(dt, d, 0.05, 0.25, 0.08, 0.02)
+      : adaptK(dt, d, 0.06, 0.3, 0.12, 0.035));
   }
   // The mouth opens for your voice or your jaw, whichever is more.
   // A relaxed jaw still reads ~0.1-0.2 open, so it only counts past that.
@@ -3662,25 +3670,38 @@ function animateFace(face, level, dt, expr) {
   face.open += k * (level - face.open);
   const o = face.open;
   // Open: a wide, rounded-off mouth, not a tall egg.
-  face.mouth.scale.set(1.25 - 0.2 * o, 0.12 + 0.6 * o, 0.45);
-  face.mouth.position.y = -0.072 - 0.008 * o;
+  // Pursed lips: a small round mouth. Pulled sideways: it slides over.
+  const pk = ex.pucker || 0, shift = ((ex.mouthL || 0) - (ex.mouthR || 0)) * 0.022;
+  face.mouth.scale.set((1.25 - 0.2 * o) * (1 - 0.55 * pk), 0.12 + 0.6 * o + 0.22 * pk, 0.45);
+  face.mouth.position.set(shift, -0.072 - 0.008 * o, face.mouth.position.z);
   // A blink every few seconds: a face that never blinks looks dead.
   face.blinkIn -= dt;
   if (face.blinkIn <= 0) { face.blinkT = 0.13; face.blinkIn = 2.2 + Math.random() * 3.5; }
   face.blinkT = Math.max(0, face.blinkT - dt);
   if (expr) {
-    // Your own blinks and winks instead of the pretend ones.
-    face.eyes[1].scale.y = Math.max(0.12, 1 - ex.blinkL * 1.15);
-    face.eyes[0].scale.y = Math.max(0.12, 1 - ex.blinkR * 1.15);
+    // Your own blinks and winks instead of the pretend ones; wide eyes grow,
+    // squints flatten, and the eyes look where you look.
+    const gx = (ex.lookL - ex.lookR) * 0.01, gy = (ex.lookUp - ex.lookDown) * 0.008;
+    for (const [eye, b, w, sq] of [[face.eyes[1], ex.blinkL, ex.wideL, ex.squintL], [face.eyes[0], ex.blinkR, ex.wideR, ex.squintR]]) {
+      const base = eye.userData.base || (eye.userData.base = eye.position.clone());
+      const grow = 1 + 0.32 * w;
+      eye.scale.set(grow, Math.max(0.12, (1 - b * 1.15) * grow * (1 - 0.35 * sq)), 1);
+      eye.position.set(base.x + gx, base.y + gy, base.z);
+    }
   } else {
     const ey = face.blinkT > 0 ? 0.15 : 1;
     for (const e of face.eyes) e.scale.y = ey;
   }
   // Brows: inner ends up for sad/worried, down for angry, all up for surprise.
+  // Each brow on its own, so one can go up on its own.
   for (const b of face.brows) {
     const { side, bar, y } = b.userData;
-    bar.rotation.z = -side * (ex.browIn * 0.5 - ex.browDown * 0.45);
-    b.position.y = y + ex.browUp * 0.022 + ex.browIn * 0.006 - ex.browDown * 0.008;
+    // Per-side readings when we have them, else the overall one.
+    const perSide = ex.browDownL + ex.browDownR + ex.browUpL + ex.browUpR > 0.02;
+    const down = perSide ? (side > 0 ? ex.browDownL : ex.browDownR) : ex.browDown;
+    const up = perSide ? (side > 0 ? ex.browUpL : ex.browUpR) : ex.browUp;
+    bar.rotation.z = -side * (ex.browIn * 0.5 - down * 0.45);
+    b.position.y = y + up * 0.024 + ex.browIn * 0.006 - down * 0.008;
   }
   // Smile or frown with the mouth shut-ish.
   const curve = ex.smile - ex.frown;
@@ -3688,6 +3709,10 @@ function animateFace(face, level, dt, expr) {
   face.arc.rotation.z = curve > 0 ? Math.PI : 0;
   const c = Math.min(Math.abs(curve), 1);
   face.arc.scale.set(0.9 + 0.6 * c, 0.45 + 0.9 * c, 1);
+  // A one-sided smile tilts toward the side that's smiling.
+  const lop = expr ? clampTo((ex.smileL || 0) - (ex.smileR || 0), -1, 1) : 0;
+  face.arc.rotation.z += lop * 0.35 * (curve > 0 ? -1 : 1);
+  face.arc.position.x = shift + lop * 0.01;
   // Tongue out: slides forward and down out of the mouth.
   face.tongue.visible = !face.plain && t > 0.02;
   if (face.tongue.visible) {
@@ -4653,6 +4678,67 @@ function makeBlasterMesh(color) {
   add(new THREE.BoxGeometry(0.012, 0.035, 0.05), dark, 0, -0.02, 0.05);                     // trigger
   return g;
 }
+// Each character's own weapon (U). Billy keeps the foam blasters from the rack.
+const WEAPONS = {
+  billy: { name: "a blaster", muzzle: [0, 0.045, 0.36], cool: 0.15, autoCool: 0.33, speed: 13, r: 0.045, mass: 0.08, flash: 0xffd27a, light: 0xffb84a },
+  boney: { name: "the pumpkin cannon", muzzle: [0, 0.05, 0.37], cool: 0.4, autoCool: 0.5, speed: 10, r: 0.065, mass: 0.25, flash: 0xff8a1a, light: 0xff7a1a },
+  bob: { name: "the ray gun", muzzle: [0, 0.045, 0.38], cool: 0.08, autoCool: 0.14, speed: 20, r: 0.03, mass: 0.04, flash: 0x39e6ff, light: 0x39e6ff },
+  bingo: { name: "the flintlock pistol", muzzle: [0, 0.05, 0.43], cool: 0.6, autoCool: 0.75, speed: 16, r: 0.035, mass: 0.35, flash: 0xfff1c9, light: 0xffd9a0 },
+};
+const weaponOf = (k) => WEAPONS[k] || WEAPONS.billy;
+function makeWeaponMesh(kind, slot) {
+  if (!WEAPONS[kind] || kind === "billy") return makeBlasterMesh(BLASTER_COLORS[slot]);
+  const g = new THREE.Group();
+  const std = (color, o) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...o });
+  const add = (geo, m, x, y, z, rx = 0) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); k.rotation.x = rx; k.castShadow = true; g.add(k); return k; };
+  const dark = std(0x23262e, { roughness: 0.6 });
+  if (kind === "boney") {
+    // A bone tube with a carved pumpkin for the drum.
+    const bone = std(0xf3ecd8, { roughness: 0.75 }), orange = std(0xff7a1a, { roughness: 0.55 });
+    add(new THREE.CylinderGeometry(0.042, 0.05, 0.3, 14), bone, 0, 0.05, 0.2, Math.PI / 2);
+    add(new THREE.TorusGeometry(0.048, 0.014, 8, 20), bone, 0, 0.05, 0.35);
+    const pk = add(new THREE.SphereGeometry(0.075, 16, 12), orange, 0, 0.06, 0.0);
+    pk.scale.set(1, 0.85, 1);
+    add(new THREE.CylinderGeometry(0.008, 0.012, 0.035, 6), std(0x3c7a2a), 0, 0.135, 0.0);
+    for (const sx of [-1, 1]) add(new THREE.CircleGeometry(0.014, 3), std(0x2a1200, { emissive: 0xffa020, emissiveIntensity: 1.2 }), sx * 0.025, 0.075, 0.072);
+    add(new THREE.BoxGeometry(0.04, 0.12, 0.05), bone, 0, -0.05, 0.02, -0.35);
+  } else if (kind === "bob") {
+    // A sleek chrome ray gun with glowing coils and a glowing tip.
+    const chrome = std(0xd7dee8, { metalness: 0.6, roughness: 0.28 });
+    const glow = new THREE.MeshBasicMaterial({ color: 0x39e6ff, toneMapped: false });
+    add(new THREE.CapsuleGeometry(0.04, 0.16, 6, 14), chrome, 0, 0.045, 0.08, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.018, 0.026, 0.18, 14), chrome, 0, 0.045, 0.27, Math.PI / 2);
+    for (let i = 0; i < 3; i++) add(new THREE.TorusGeometry(0.03 - i * 0.002, 0.006, 8, 20), glow, 0, 0.045, 0.21 + i * 0.045);
+    add(new THREE.SphereGeometry(0.022, 14, 10), glow, 0, 0.045, 0.365);
+    add(new THREE.BoxGeometry(0.008, 0.07, 0.09), chrome, 0, 0.1, 0.05);   // top fin
+    add(new THREE.BoxGeometry(0.045, 0.12, 0.05), dark, 0, -0.05, -0.02, -0.35);
+  } else if (kind === "bingo") {
+    // A flintlock: wooden stock, long iron barrel, brass bands and hammer.
+    const wood = std(0x6b3f22, { roughness: 0.6 }), iron = std(0x3a3d44, { metalness: 0.6, roughness: 0.4 });
+    const brass = std(0xc9a13b, { metalness: 0.8, roughness: 0.3 });
+    add(new THREE.CylinderGeometry(0.016, 0.018, 0.36, 12), iron, 0, 0.05, 0.24, Math.PI / 2);
+    add(new THREE.BoxGeometry(0.05, 0.05, 0.26), wood, 0, 0.03, 0.12);
+    for (const z of [0.18, 0.3, 0.41]) add(new THREE.TorusGeometry(0.019, 0.005, 6, 16), brass, 0, 0.05, z);
+    add(new THREE.BoxGeometry(0.05, 0.13, 0.06), wood, 0, -0.05, -0.04, -0.6);
+    add(new THREE.SphereGeometry(0.03, 12, 10), brass, 0, -0.1, -0.075);   // pommel
+    add(new THREE.BoxGeometry(0.012, 0.045, 0.02), iron, 0, 0.075, 0.01, 0.4);   // hammer
+  }
+  return g;
+}
+function makeShotMesh(kind, r) {
+  if (kind === "boney") {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.55 }));
+    m.scale.set(1, 0.85, 1);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.009, 0.03, 6), new THREE.MeshStandardMaterial({ color: 0x3c7a2a }));
+    stem.position.y = r * 0.95;
+    m.add(stem);
+    return m;
+  }
+  if (kind === "bob") return new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshBasicMaterial({ color: 0x8ff4ff, toneMapped: false }));
+  if (kind === "bingo") return new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshStandardMaterial({ color: 0x2b2d33, metalness: 0.7, roughness: 0.35 }));
+  return new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshStandardMaterial({ color: 0xffd23a, roughness: 0.5 }));
+}
+
 // The rack: a frame with pegs, three blasters hanging on it. Fixed in place.
 const rack = new THREE.Group();
 {
@@ -4685,7 +4771,7 @@ const rackBody = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, material: 
 rackBody.addShape(new CANNON.Box(new CANNON.Vec3(0.5, 0.7, 0.08)));
 world.addBody(rackBody);
 
-const blaster = { held: false, mesh: null, slot: 0, shots: [], cool: 0, flashT: 0 };
+const blaster = { held: false, mesh: null, slot: 0, shots: [], cool: 0, flashT: 0, kind: "billy" };
 // Muzzle flash: a burst of light at the barrel tip — a star-shaped glow
 // facing the camera, a cone of fire out the front, and a point light that
 // lights up your hand and what's nearby. The light always exists (just at
@@ -4735,15 +4821,28 @@ function toggleBlaster() {
     return;
   }
   blaster.slot = (blaster.slot + 1) % rackGuns.length;
-  rackGuns[blaster.slot].visible = false;
-  if (!blaster.mesh || blaster.mesh.userData.slot !== blaster.slot) {
-    blaster.mesh = makeBlasterMesh(BLASTER_COLORS[blaster.slot]);
-    blaster.mesh.userData.slot = blaster.slot;
-  }
-  scene.add(blaster.mesh);
   blaster.held = true;
+  equipWeapon();
   ensureHandModel();
-  showToast("Got a blaster — make a finger-gun with your right hand (or press Space) to shoot");
+  showToast(`Got ${weaponOf(blaster.kind).name} — make a finger-gun with your right hand (or press Space) to shoot`);
+}
+// Put your character's weapon in your hand (Billy takes one off the rack).
+function equipWeapon() {
+  const kind = WEAPONS[look.char] ? look.char : "billy";
+  for (const g of rackGuns) g.visible = true;
+  if (kind === "billy") rackGuns[blaster.slot].visible = false;
+  if (!blaster.mesh || blaster.mesh.userData.slot !== blaster.slot || blaster.mesh.userData.kind !== kind) {
+    if (blaster.mesh) {
+      if (flash.parent === blaster.mesh) blaster.mesh.remove(flash);
+      scene.remove(blaster.mesh);
+      blaster.mesh.traverse((m) => { if (m.geometry) m.geometry.dispose(); });
+    }
+    blaster.mesh = makeWeaponMesh(kind, blaster.slot);
+    blaster.mesh.userData.slot = blaster.slot;
+    blaster.mesh.userData.kind = kind;
+  }
+  blaster.kind = kind;
+  scene.add(blaster.mesh);
 }
 // Each frame: in your right hand, barrel along your forearm.
 function updateBlaster(dt) {
@@ -4766,7 +4865,7 @@ function updateBlaster(dt) {
   } else if (flashLight.intensity) { flashLight.intensity = 0; flash.visible = false; }
   if (!blaster.held) return;
   // Finger-gun with the hand holding it: fire, ~3 shots a second while held.
-  if (firstP.gun.right && blaster.cool <= 0 && fireBlaster()) blaster.cool = 0.33;
+  if (firstP.gun.right && blaster.cool <= 0 && fireBlaster()) blaster.cool = weaponOf(blaster.kind).autoCool;
   const hand = hands[1].mesh.position;
   _bWr.copy(hand);
   if (smoothed) _bDir.subVectors(smoothed[L.R_WRIST], smoothed[L.R_ELBOW]);
@@ -4778,24 +4877,27 @@ function updateBlaster(dt) {
 }
 function fireBlaster() {
   if (!blaster.held || blaster.cool > 0 || editMode) return null;
-  blaster.cool = 0.15;
+  const W = weaponOf(blaster.kind);
+  blaster.cool = W.cool;
   blaster.mesh.updateMatrixWorld();
   // Flash: random size and twist each shot so no two look the same.
   if (flash.parent !== blaster.mesh) blaster.mesh.add(flash);
-  flash.position.set(0, 0.045, 0.36);
+  flash.position.fromArray(W.muzzle);
+  flash.userData.star.material.color.setHex(blaster.kind === "billy" ? 0xffffff : W.flash);
+  flash.userData.cone.material.color.setHex(W.flash);
+  flashLight.color.setHex(W.light);
   flash.visible = true;
   flash.userData.star.scale.setScalar(0.26 + Math.random() * 0.14);
   flash.userData.star.material.rotation = Math.random() * Math.PI;
   flash.userData.cone.scale.set(1, 0.8 + Math.random() * 0.5, 1);
   blaster.flashT = FLASH_TIME;
-  const muzzle = new THREE.Vector3(0, 0.045, 0.36).applyMatrix4(blaster.mesh.matrixWorld);
+  const muzzle = new THREE.Vector3().fromArray(W.muzzle).applyMatrix4(blaster.mesh.matrixWorld);
   const dir = new THREE.Vector3(0, 0, 1).transformDirection(blaster.mesh.matrixWorld);
-  const r = 0.045;
-  const body = new CANNON.Body({ mass: 0.08, material: bouncyMat, shape: new CANNON.Sphere(r), position: new CANNON.Vec3(muzzle.x, muzzle.y, muzzle.z) });
-  body.velocity.set(dir.x * SHOT_SPEED, dir.y * SHOT_SPEED, dir.z * SHOT_SPEED);
+  const r = W.r;
+  const body = new CANNON.Body({ mass: W.mass, material: bouncyMat, shape: new CANNON.Sphere(r), position: new CANNON.Vec3(muzzle.x, muzzle.y, muzzle.z) });
+  body.velocity.set(dir.x * W.speed, dir.y * W.speed, dir.z * W.speed);
   body.linearDamping = 0.05;
-  const e = addProp(body, new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10),
-    new THREE.MeshStandardMaterial({ color: 0xffd23a, roughness: 0.5 })));
+  const e = addProp(body, makeShotMesh(blaster.kind, r));
   e.shot = true;
   e.born = performance.now() / 1000;
   blaster.shots.push(e);
@@ -5282,7 +5384,8 @@ try { const v = +localStorage.getItem(SENS_KEY); if (v >= 1 && v <= 10) exprSens
 const sensGain = () => Math.pow(1.18, exprSens - 5);   // each step ~18% easier
 const EXPR_HOLD = 0.3;    // s it has to last before the face switches
 const FACE_EVERY_MS = 66;
-const auto = { rest: {}, on: true, lm: null, loading: false, failed: false, lastMs: 0, cand: 0, candT: 0, manualUntil: 0, scores: null, statusT: 0 };
+const auto = { rest: {}, on: true, lm: null, loading: false, failed: false, lastMs: 0, cand: 0, candT: 0, manualUntil: 0, scores: null, statusT: 0,
+  everyMs: FACE_EVERY_MS, costMs: 0, headQ: null, headAt: 0 };
 try { auto.on = localStorage.getItem(AUTO_KEY) !== "0"; } catch (e) { /* private mode */ }
 
 const faceReady = (i) => i === 0 || !!faceSlots[i].data || faceSlots[i].plain || (i === faceActive && !paintIsEmpty(myPaint));
@@ -5337,6 +5440,7 @@ async function ensureFaceModel() {
       runningMode: "VIDEO",
       numFaces: 1,
       outputFaceBlendshapes: true,
+      outputFacialTransformationMatrixes: true,
     });
   } catch (e) {
     auto.failed = true;
@@ -5362,6 +5466,18 @@ function exprFromBlendshapes(bs) {
     browDown: avg("browDownLeft", "browDownRight"),
     browUp: avg("browOuterUpLeft", "browOuterUpRight"),
     tongue: Math.max(g("tongueOut") * 1.5, auto.tonguePx || 0),
+    smileL: g("mouthSmileLeft"), smileR: g("mouthSmileRight"),
+    browDownL: g("browDownLeft"), browDownR: g("browDownRight"),
+    browUpL: g("browOuterUpLeft"), browUpR: g("browOuterUpRight"),
+    wideL: clampTo((g("eyeWideLeft") - 0.05) / 0.4, 0, 1), wideR: clampTo((g("eyeWideRight") - 0.05) / 0.4, 0, 1),
+    squintL: g("eyeSquintLeft"), squintR: g("eyeSquintRight"),
+    pucker: clampTo(Math.max(g("mouthPucker"), g("mouthFunnel")) * 1.3, 0, 1),
+    mouthL: g("mouthLeft"), mouthR: g("mouthRight"),
+    // Gaze: both eyes looking toward your left = left eye out + right eye in.
+    lookL: clampTo((g("eyeLookOutLeft") + g("eyeLookInRight")) / 2 * 1.6, 0, 1),
+    lookR: clampTo((g("eyeLookInLeft") + g("eyeLookOutRight")) / 2 * 1.6, 0, 1),
+    lookUp: clampTo(avg("eyeLookUpLeft", "eyeLookUpRight") * 1.6, 0, 1),
+    lookDown: clampTo(avg("eyeLookDownLeft", "eyeLookDownRight") * 1.4, 0, 1),
   };
 }
 
@@ -5398,15 +5514,60 @@ function readTonguePixels(lm) {
 const EXPR_FRESH_MS = 600;
 const freshExpr = () => (auto.expr && performance.now() - auto.exprAt < EXPR_FRESH_MS ? auto.expr : null);
 
+const _faceM = new THREE.Matrix4(), _faceQ = new THREE.Quaternion();
+const faceHeadFresh = () => auto.rawQ && performance.now() - auto.headAt < 300;
+// The face model's camera axes vs ours (mirrored picture): rather than trust
+// one guess, each way of flipping the axes is compared with the body model's
+// rough head turn, and the one that keeps agreeing wins. Until then (about a
+// second), the body model's turn is used.
+const FACE_MAPS = [[1, -1, -1], [1, 1, 1], [-1, 1, -1], [-1, -1, 1]];
+const faceMap = { err: [0, 0, 0, 0], n: 0, seen: 0 };
+const _cq = new THREE.Quaternion();
+function faceHeadQ(bodyQ, out) {
+  const r = auto.rawQ;
+  if (bodyQ && faceMap.seen !== auto.headAt) {
+    faceMap.seen = auto.headAt;
+    const k = faceMap.n ? 0.08 : 1;
+    FACE_MAPS.forEach(([a, b, c], i) => {
+      _cq.set(r.x * a, r.y * b, r.z * c, r.w);
+      faceMap.err[i] += (_cq.angleTo(bodyQ) - faceMap.err[i]) * k;
+    });
+    faceMap.n++;
+  }
+  if (faceMap.n < 15) return false;
+  let best = 0;
+  for (let i = 1; i < 4; i++) if (faceMap.err[i] < faceMap.err[best]) best = i;
+  if (faceMap.err[best] > 0.8) return false;   // nothing agrees: don't trust it
+  const [a, b, c] = FACE_MAPS[best];
+  out.set(r.x * a, r.y * b, r.z * c, r.w).normalize();
+  return true;
+}
 function tickAutoFaces(now) {
   if (!auto.on || !poseLandmarker || video.readyState < 2) return;
   if (!auto.lm) { ensureFaceModel(); return; }
-  if (now - auto.lastMs < FACE_EVERY_MS) return;
+  if (now - auto.lastMs < auto.everyMs) return;
   const dt = auto.lastMs ? Math.min((now - auto.lastMs) / 1000, 0.5) : FACE_EVERY_MS / 1000;
   auto.lastMs = now;
   if (now < auto.manualUntil) return;
   let r;
+  const t0 = performance.now();
   try { r = auto.lm.detectForVideo(video, now); } catch (e) { return; }
+  // ~30 readings a second when the face model is quick on this PC, fewer if
+  // it would slow the game down.
+  const cost = performance.now() - t0;
+  auto.costMs = auto.costMs ? auto.costMs + (cost - auto.costMs) * 0.1 : cost;
+  auto.everyMs = auto.costMs < 12 ? 33 : auto.costMs < 22 ? 50 : FACE_EVERY_MS;
+  // The head's exact turn and tilt, measured from the whole face — far more
+  // accurate than the body model's two ears and nose.
+  const fm = r && r.facialTransformationMatrixes && r.facialTransformationMatrixes[0];
+  if (fm && fm.data && fm.data.length === 16) {
+    _faceM.fromArray(fm.data);
+    _faceQ.setFromRotationMatrix(_faceM.extractRotation(_faceM));
+    if (Number.isFinite(_faceQ.w)) {
+      (auto.rawQ || (auto.rawQ = new THREE.Quaternion())).copy(_faceQ).normalize();
+      auto.headAt = now;
+    }
+  }
   const cats = r && r.faceBlendshapes && r.faceBlendshapes[0] && r.faceBlendshapes[0].categories;
   if (!cats) { auto.scores = null; return; }   // no face in view: keep the one you have on
   const bs = {};
@@ -5717,7 +5878,7 @@ function onNetData(p, msg) {
     if (p.rig) setNameTag(p);
     syncVoiceUI();
   } else if (msg.t === "p" && Array.isArray(msg.p) && msg.p.length === 99) {
-    receivePose(p, msg.p, msg.m, msg.x);
+    receivePose(p, msg.p, msg.m, msg.x, msg.q);
   }
 }
 
@@ -5799,7 +5960,7 @@ function ensureRig(p) {
   return p.rig;
 }
 
-function receivePose(p, arr, m, x) {
+function receivePose(p, arr, m, x, q) {
   if (!p.target) p.target = Array.from({ length: 33 }, () => new THREE.Vector3());
   const ox = SLOT_X[p.slot] ?? SLOT_X[0];
   for (let i = 0; i < 33; i++) {
@@ -5809,9 +5970,14 @@ function receivePose(p, arr, m, x) {
   }
   p.mouthTarget = clampTo(+m || 0, 0, 1);
   p.maxMouth = Math.max(p.maxMouth, p.mouthTarget);
-  p.expr = Array.isArray(x) && x.length === EXPR_KEYS.length
+  // 9 channels from older versions, more from newer: missing ones are 0.
+  p.expr = Array.isArray(x) && x.length >= 9 && x.length <= 64
     ? Object.fromEntries(EXPR_KEYS.map((k, i) => [k, clampTo(+x[i] || 0, 0, 1)])) : null;
   ensureRig(p);
+  // Their head's exact turn, when their face model measured it.
+  if (Array.isArray(q) && q.length === 4 && q.every((v) => Number.isFinite(+v)) && Math.hypot(...q.map(Number)) > 0.5) {
+    (p.rig.headQ || (p.rig.headQ = new THREE.Quaternion())).set(+q[0], +q[1], +q[2], +q[3]).normalize();
+  } else p.rig.headQ = null;
   if (!p.cur) p.cur = p.target.map((v) => v.clone());
 }
 
@@ -5844,8 +6010,11 @@ function poseRig(rig, lm) {
     _face.cross(YAXIS);
     if (_face.z < 0) _face.negate();
     const yaw = Math.atan2(_face.x, _face.z);
-    if (!headQuat(lm, _hQ)) _hQ.setFromAxisAngle(YAXIS, yaw);
-    rig.head.quaternion.copy(_hQ);
+    if (rig.headQ) rig.head.quaternion.slerp(rig.headQ, 0.5);
+    else {
+      if (!headQuat(lm, _hQ)) _hQ.setFromAxisAngle(YAXIS, yaw);
+      rig.head.quaternion.copy(_hQ);
+    }
     rig.face.group.rotation.y = 0;
     if (rig.hat) rig.hat.rotation.y = 0;
   }
@@ -5879,7 +6048,8 @@ function netTick(dt) {
   }
   const fe = freshExpr();
   netSend({ t: "p", p: arr, m: Math.round(voice.level * 100) / 100,
-            x: fe ? EXPR_KEYS.map((k) => Math.round(fe[k] * 100) / 100) : null });
+            x: fe ? EXPR_KEYS.map((k) => Math.round((fe[k] || 0) * 100) / 100) : null,
+            q: auto.headFromFace ? headMesh.quaternion.toArray().map((v) => Math.round(v * 1000) / 1000) : null });
 }
 
 function attachRemoteAudio(p, stream) {
@@ -6757,6 +6927,45 @@ async function selftestV24() {
   readPinches({ landmarks: [], worldLandmarks: [] });
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "u" }));
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("U didn't put the blaster back");
+
+  // Each character gets their own weapon, and it swaps when you switch.
+  const weaponShots = {};
+  toggleBlaster();
+  for (const key of CHAR_KEYS) {
+    document.querySelector(`#cp-chars [data-char="${key}"]`).click();
+    if (blaster.kind !== key || blaster.mesh.userData.kind !== key || !blaster.mesh.parent) throw new Error(`${key} didn't get their weapon`);
+    if ((key === "billy") === rackGuns.every((m) => m.visible)) throw new Error(`rack wrong for ${key}`);
+    blaster.cool = 0;
+    const shot = fireBlaster();
+    if (!shot) throw new Error(`${key}'s weapon didn't fire`);
+    weaponShots[key] = +shot.body.velocity.length().toFixed(1);
+  }
+  if (!(weaponShots.bob > weaponShots.billy && weaponShots.boney < weaponShots.billy)) throw new Error("weapons all shoot the same");
+  document.querySelector('#cp-chars [data-char="billy"]').click();
+  toggleBlaster();
+  if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("weapon didn't go back");
+  out.weapons = weaponShots;
+
+  // Face model head turn: picks the axis flip that agrees with the body's
+  // rough turn, then follows the face's own (precise) reading.
+  {
+    const saved = { rawQ: auto.rawQ, headAt: auto.headAt };
+    const body = new THREE.Quaternion(), got = new THREE.Quaternion();
+    faceMap.n = 0;
+    for (let i = 0; i < 20; i++) {
+      body.setFromEuler(new THREE.Euler(0.1 * Math.sin(i), 0.5 * Math.sin(i * 0.7), 0.05));
+      auto.rawQ = new THREE.Quaternion(body.x, -body.y, -body.z, body.w);   // camera's axes
+      auto.headAt = 1000 + i;
+      faceHeadQ(body, got);
+    }
+    // The face's reading wins even where the body's rough one is off by 20°.
+    const truth = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.6, 0));
+    auto.rawQ = new THREE.Quaternion(truth.x, -truth.y, -truth.z, truth.w); auto.headAt = 2000;
+    const rough = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.25, 0));
+    if (!faceHeadQ(rough, got) || got.angleTo(truth) > 0.01) throw new Error("face model's head turn not used");
+    out.faceHeadMap = faceMap.err.map((e) => +e.toFixed(2));
+    auto.rawQ = saved.rawQ; auto.headAt = saved.headAt; faceMap.n = 0;
+  }
   out.blaster = true;
 
   // Headphones: on your head (and your friend's sees them via the look).
