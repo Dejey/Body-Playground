@@ -3215,6 +3215,7 @@ function solveKnee(hip, ankle, thigh, shin, fx, fz, out) {
 // foot go back where it last stood, before the floor logic ever sees it.
 const LIFT_UP = 0.11;     // m nearer the hip than your standing height = lifted
 const FULL_DOWN = 0.04;   // within this of standing height = fully down
+const COPY_TIE_FRAMES = 4;   // lifts this close together: decide by height, not timing
 const HIP_STILL = 0.4;    // hips dropped less than this share of what a squat
                           // that deep would show = not a squat
 const legCopy = [0, 1].map(() => ({ up: false, upAt: 0, dx: 0, dz: 0, known: false, h: 0, vis: 0, seen: false }));
@@ -3278,6 +3279,10 @@ function fixLegCopy(pts, vis, norm, dt) {
   let s;
   if (a.up && b.up) {
     if (a.seen !== b.seen) s = a.seen ? 1 : 0;               // trust what the camera sees
+    // Lifted within a few frames of each other: the copy can even arrive
+    // first, so the timing proves nothing — the copy rarely gets as high as
+    // the leg you really raised, so the higher one is yours.
+    else if (Math.abs(a.upAt - b.upAt) <= COPY_TIE_FRAMES && Math.abs(a.h - b.h) > 0.02) s = a.h > b.h ? 0 : 1;
     else if (a.upAt !== b.upAt) s = a.upAt > b.upAt ? 0 : 1; // the later one is the copy
     else if (a.vis !== b.vis) s = a.vis < b.vis ? 0 : 1;
     else s = a.h > b.h ? 0 : 1;
@@ -7251,6 +7256,32 @@ async function selftestV24() {
     if (fixed.highLeft > 0.2) throw new Error(`${name} leg: the standing leg rose to ${fixed.highLeft} m`);
     if (fixed.right < 0.3) throw new Error(`${name} leg: the raised leg came down (${fixed.right} m)`);
     out.legCopy[name] = { bugHip: bug.lowHip, bugOtherAnkle: bug.highLeft, fixedHip: fixed.lowHip, fixedOtherAnkle: fixed.highLeft };
+  }
+  {
+    const raiseBy = (side, w, k, fwd = 0) => {
+      for (const i of side === "R" ? [L.R_ANKLE, L.R_HEEL, L.R_FOOT] : [L.L_ANKLE, L.L_HEEL, L.L_FOOT]) { w[i].y -= 0.45 * k; w[i].z -= fwd * k; }
+      const kn = side === "R" ? L.R_KNEE : L.L_KNEE; w[kn].y -= 0.25 * k; w[kn].z -= fwd * 1.4 * k;
+    };
+    const ramp = (i, start, len) => Math.min(1, Math.max(0, (i - start) / len));
+    const V = {
+      gradual: (i) => (w) => { raiseBy("R", w, ramp(i, 0, 8)); raiseBy("L", w, 0.9 * ramp(i, 3, 8)); },
+      sameTime: (i) => (w) => { raiseBy("R", w, ramp(i, 0, 6)); raiseBy("L", w, 0.85 * ramp(i, 0, 6)); },
+      copyFirst: (i) => (w) => { raiseBy("R", w, ramp(i, 2, 8)); raiseBy("L", w, 0.9 * ramp(i, 0, 5)); },
+      kneeFwd: (i) => (w) => { raiseBy("R", w, ramp(i, 0, 8), 0.2); raiseBy("L", w, 0.9 * ramp(i, 3, 8), 0.2); },
+      partial: (i) => (w) => { raiseBy("R", w, ramp(i, 0, 8)); raiseBy("L", w, 0.5 * ramp(i, 3, 8)); },
+      small: (i) => (w) => { raiseBy("R", w, 0.5 * ramp(i, 0, 8)); raiseBy("L", w, 0.45 * ramp(i, 3, 8)); },
+      copyBetterSeen: (i) => (w, _, vis) => { raiseBy("R", w, ramp(i, 0, 8)); raiseBy("L", w, 0.9 * ramp(i, 3, 8)); for (const j of [L.R_KNEE, L.R_ANKLE, L.R_HEEL, L.R_FOOT]) vis[j] = 0.6; },
+      hipUp: (i) => (w) => { raiseBy("R", w, ramp(i, 0, 8)); raiseBy("L", w, 0.9 * ramp(i, 3, 8)); T.setImgDrop(-0.03 * ramp(i, 0, 8)); },
+      long: (i) => (w) => { raiseBy("R", w, ramp(i, 0, 8)); raiseBy("L", w, 0.9 * ramp(i, 3, 8)); },
+    };
+    out.legVar = {};
+    for (const k in V) {
+      const r = legScene(true, V[k], k === "long" ? 150 : 40);
+      T.setImgDrop(0);
+      out.legVar[k] = [r.highLeft, r.left, r.right, r.lowHip, r.fixes];
+      if (r.left > 0.15) throw new Error(`leg copy (${k}): the standing leg is up at ${r.left} m`);
+      if (r.right < 0.2) throw new Error(`leg copy (${k}): the raised leg came down (${r.right} m)`);
+    }
   }
   // Squat: knees bend, feet stay on the floor, so in the picture it's the hips
   // that drop. The left leg leads by two frames, like a real, uneven squat.
