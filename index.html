@@ -2586,9 +2586,25 @@ function anchorUnseenHips(pts, vis, dt) {
   }
   const w = clampTo((VIS_HIGH - hipVis) / (VIS_HIGH - VIS_LOW), 0, 1);   // 1 = hips unseen
   hipsAnchored = w;
+  steadyRoot(pts, w, dt);
   if (w <= 0 || shVis < VIS_LOW) return;
+  _shMid.addVectors(pts[L.L_SHOULDER], pts[L.R_SHOULDER]).multiplyScalar(0.5);
   _hipFix.set(_shMid.x, _shMid.y - torsoLen.m, _shMid.z).sub(_hipMid).multiplyScalar(w);
   for (const i of LEG_POINTS) pts[i].add(_hipFix);
+}
+// Close to the camera the hips are out of the picture, and the model's guess
+// of them (which every joint is measured from) wobbles a few cm a frame, so
+// the whole body shook. While the hips are unseen, the body's position (the
+// shoulder midpoint) follows calmly through small wobble and quickly through
+// real moves. The same shift goes on every joint, so arms stay as responsive.
+const rootHold = { v: new THREE.Vector3(), have: false };
+const _rootMid = new THREE.Vector3(), _rootShift = new THREE.Vector3();
+function steadyRoot(pts, w, dt) {
+  _rootMid.addVectors(pts[L.L_SHOULDER], pts[L.R_SHOULDER]).multiplyScalar(0.5);
+  if (!rootHold.have || w <= 0) { rootHold.v.copy(_rootMid); rootHold.have = true; return; }
+  rootHold.v.lerp(_rootMid, adaptK(dt, rootHold.v.distanceTo(_rootMid), 0.02, 0.07, 0.2, 0.02));
+  _rootShift.subVectors(rootHold.v, _rootMid).multiplyScalar(w);
+  for (const p of pts) p.add(_rootShift);
 }
 
 // Reach boost for a limb, measured from its own root.
@@ -2597,7 +2613,21 @@ function scaleReach(pts, root, chain) {
   for (const i of chain) pts[i].z = rz + (pts[i].z - rz) * DEPTH_REACH_SCALE;
 }
 
+const EDGE_MARGIN = 0.08;   // of the picture
+function edgeDistrust(vis, norm) {
+  if (!norm) return;
+  for (let i = 0; i < vis.length; i++) {
+    const n = norm[i];
+    if (!n) continue;
+    const d = Math.min(n.x, 1 - n.x, n.y, 1 - n.y);
+    if (d >= EDGE_MARGIN || vis[i] <= VIS_LOW) continue;
+    const f = Math.max(d, 0) / EDGE_MARGIN;
+    vis[i] = VIS_LOW + (vis[i] - VIS_LOW) * f * f;
+  }
+}
+
 function landmarksToLocalSpace(worldLandmarks, vis, dt, norm) {
+  edgeDistrust(vis, norm);
   const pts = worldLandmarks.map((p) => new THREE.Vector3(-p.x, verticalSign * p.y, -p.z));
 
   if (!signLocked) {
@@ -2847,6 +2877,7 @@ function resetTracking() {
   twistHist.sh.length = 0;    // and a turn you made while gone is not a glitch
   twistHist.hip.length = 0;
   resetLegCopy();
+  rootHold.have = false;
   stopKinematicBodies();
 }
 
@@ -5800,7 +5831,11 @@ window.__test = (() => {
   // shifted down by imgDrop — a test fakes a squat by dropping the hips in the
   // picture while the feet stay on the floor.
   let imgDrop = 0;
-  const project = (world) => world.map((w) => ({ x: 0.5 + w.x * 0.4, y: 0.42 + imgDrop + w.y * 0.4, visibility: w.visibility }));
+  // frame (optional) reframes the picture, e.g. standing close to the camera.
+  let frame = null;
+  const project = (world) => world.map((w) => frame
+    ? { x: frame.cx + w.x * frame.s, y: frame.cy + w.y * frame.s, visibility: w.visibility }
+    : { x: 0.5 + w.x * 0.4, y: 0.42 + imgDrop + w.y * 0.4, visibility: w.visibility });
 
   // mutate(world, frame) lets a test inject glitches into the raw landmarks.
   function step(frames, armSwing, mutate) {
@@ -5838,8 +5873,10 @@ window.__test = (() => {
   return {
     step, report, loadMap, synth, render() { renderer.render(scene, camera); },
     setImgDrop(v) { imgDrop = v; },
+    setFrame(f) { frame = f; },
     reset() {
       imgDrop = 0;
+      frame = null;
       smoothed = null; accepted = null; groundOffset = null; hipHeight = null;
       for (const f of euroFilters) if (f) f.reset();
       twistHist.sh.length = 0; twistHist.hip.length = 0;
@@ -6203,6 +6240,40 @@ async function selftestV24() {
   }
   out.torsoStill = { wobbleDeg: +torsoWobble.toFixed(2), shiftMm: +(torsoShift * 1000).toFixed(1) };
   if (torsoWobble > 3) throw new Error(`a still torso wobbled ${torsoWobble.toFixed(1)}° from 1 cm of tracking noise`);
+  // Close to the camera: hips at the bottom edge of the picture, legs out of
+  // it, the right hand at the side edge. The model's hip guess wobbles, which
+  // shifts every joint together (±3 cm), the hips wobble on top, and the edge
+  // hand is "seen" but noisy (±4 cm). Measure how much the avatar shakes.
+  T.reset();
+  T.setFrame({ cx: 0.5, cy: 0.935, s: 1.3 });
+  const HAND_R = [L.R_WRIST, L.R_INDEX, L.R_PINKY, L.R_THUMB];
+  const nearCam = (w, i, v) => {
+    for (const j of [L.L_KNEE, L.R_KNEE, L.L_ANKLE, L.R_ANKLE, L.L_HEEL, L.R_HEEL, L.L_FOOT, L.R_FOOT]) v[j] = 0.1;
+    v[L.L_HIP] = v[L.R_HIP] = 0.5;
+    w[L.R_ELBOW].x = 0.31;
+    for (const j of HAND_R) { w[j].x = 0.36 + 0.04 * Math.sin(i * 4.1 + j); w[j].y = 0.0 + 0.04 * Math.cos(i * 3.3 + j); }
+    for (const j of [L.L_HIP, L.R_HIP]) { w[j].x += 0.04 * Math.sin(i * 2.1 + j); w[j].y += 0.04 * Math.cos(i * 2.9 + j); }
+    const ox = 0.03 * Math.sin(i * 2.3), oy = 0.03 * Math.cos(i * 3.1), oz = 0.03 * Math.sin(i * 1.7);
+    for (const q of w) { q.x += ox; q.y += oy; q.z += oz; }
+  };
+  for (let i = 0; i < 40; i++) T.step(1, 0, (w, _f, v) => nearCam(w, i, v));
+  const jitterOf = (read) => { let prev = null, sum = 0; return { add() { const v = read().clone(); if (prev) sum += v.distanceTo(prev); prev = v; }, mm: () => sum / 59 * 1000 }; };
+  const jHead = jitterOf(() => headMesh.position), jTorso = jitterOf(() => limbs.find((l) => l.seg.name === "torso").mesh.position), jHand = jitterOf(() => smoothed[L.R_WRIST]);
+  for (let i = 40; i < 100; i++) { T.step(1, 0, (w, _f, v) => nearCam(w, i, v)); jHead.add(); jTorso.add(); jHand.add(); }
+  // A real lean while close still comes through: 12 cm side to side at 1 Hz.
+  let leanLo = Infinity, leanHi = -Infinity;
+  for (let i = 100; i < 190; i++) {
+    const d = 0.12 * Math.sin(2 * Math.PI * (i - 100) / 30);
+    T.step(1, 0, (w, _f, v) => { nearCam(w, i, v); for (let j = 0; j <= L.R_PINKY; j++) w[j].x += d; });
+    if (i >= 130) { leanLo = Math.min(leanLo, headMesh.position.x); leanHi = Math.max(leanHi, headMesh.position.x); }
+  }
+  const closeLean = (leanHi - leanLo) / 2 / 0.12;
+  T.setFrame(null);
+  out.closeUp = { headMmPerFrame: +jHead.mm().toFixed(1), torsoMmPerFrame: +jTorso.mm().toFixed(1), edgeHandMmPerFrame: +jHand.mm().toFixed(1), lean: +closeLean.toFixed(2) };
+  if (jHead.mm() > 3 || jTorso.mm() > 3) throw new Error(`close to the camera the body shakes ${jHead.mm().toFixed(1)} mm a frame`);
+  if (jHand.mm() > 6) throw new Error(`a hand at the edge of the picture shakes ${jHand.mm().toFixed(1)} mm a frame`);
+  if (closeLean < 0.8) throw new Error(`leaning close to the camera only came through ${Math.round(closeLean * 100)}%`);
+  T.reset(); T.step(30, 0);
   out.bigMoves = { armWave: +waveAmp.toFixed(2), shoulderLean: +leanAmp.toFixed(2) };
   if (waveAmp < 0.75 || leanAmp < 0.75) throw new Error(`fast moves came through small: arms ${Math.round(waveAmp * 100)}%, shoulders ${Math.round(leanAmp * 100)}%`);
 
