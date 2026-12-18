@@ -2443,6 +2443,24 @@ function steadyAlign(state, dir, out) {
   return out.copy(state.q);
 }
 
+// The tube's rounded ends are stretched along with it, so a torso tube
+// running shoulders -> hips bulged ~28 cm above the shoulders, up behind
+// the head like a hood. Start the drawn torso lower so its rounded top
+// ends just above the shoulder line (a neck); the physics box is unchanged.
+const TORSO_TOP_ABOVE = 0.06;
+const _tsA = new THREE.Vector3();
+function torsoMeshEnds(seg, a, b) {
+  const len = a.distanceTo(b), k = (seg.thickness / 2) / 0.3;
+  const d = clampTo((k * len - TORSO_TOP_ABOVE) / (1 + k), 0, len * 0.45);
+  return _tsA.subVectors(b, a).multiplyScalar(len > 1e-6 ? d / len : 0).add(a);
+}
+function placeTorsoMesh(mesh, seg, a, b) {
+  const top = torsoMeshEnds(seg, a, b);
+  const length = Math.max(top.distanceTo(b), 0.05);
+  mesh.position.copy(top).add(b).multiplyScalar(0.5);
+  const thin = mesh.userData.thin || 1;
+  mesh.scale.set(thin, length / 0.3, thin);
+}
 function placeCapsuleLimb(limb, posA, posB, dt, updateVel) {
   const length = Math.max(posA.distanceTo(posB), 0.05);
   _mid.copy(posA).add(posB).multiplyScalar(0.5);
@@ -2453,6 +2471,7 @@ function placeCapsuleLimb(limb, posA, posB, dt, updateVel) {
   limb.mesh.quaternion.copy(_quat);
   const thin = limb.mesh.userData.thin || 1;
   limb.mesh.scale.set(thin, length / 0.3, thin);
+  if (limb.seg.kind === "torso") placeTorsoMesh(limb.mesh, limb.seg, posA, posB);
 
   limb.body.position.set(_mid.x, _mid.y, _mid.z);
   limb.body.quaternion.set(_quat.x, _quat.y, _quat.z, _quat.w);
@@ -6522,7 +6541,7 @@ function poseRig(rig, lm) {
   _rSh.addVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).multiplyScalar(0.5);
   _rHip.addVectors(lm[L.L_HIP], lm[L.R_HIP]).multiplyScalar(0.5);
   for (const s of rig.segs) {
-    if (s.seg.kind === "torso") { placeCapsuleMesh(s.mesh, _rSh, _rHip); aimTorsoFront(s.mesh, lm, _rSh, _rHip); }
+    if (s.seg.kind === "torso") { placeCapsuleMesh(s.mesh, _rSh, _rHip); placeTorsoMesh(s.mesh, s.seg, _rSh, _rHip); aimTorsoFront(s.mesh, lm, _rSh, _rHip); }
     else placeCapsuleMesh(s.mesh, lm[s.seg.a], lm[s.seg.b]);
   }
   for (const h of rig.hands) h.mesh.position.copy(lm[h.idx]);
@@ -7490,6 +7509,20 @@ async function selftestV24() {
   toggleBlaster();
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("weapon didn't go back");
   out.weapons = weaponShots;
+
+  // The drawn torso's top ends just above the shoulders (no hood bulge
+  // behind the head); the physics box still spans shoulders to hips.
+  {
+    const tl = limbs.find((l) => l.seg.kind === "torso");
+    const sh = new THREE.Vector3().addVectors(smoothed[L.L_SHOULDER], smoothed[L.R_SHOULDER]).multiplyScalar(0.5);
+    const hip = new THREE.Vector3().addVectors(smoothed[L.L_HIP], smoothed[L.R_HIP]).multiplyScalar(0.5);
+    const up = new THREE.Vector3().subVectors(sh, hip).normalize();
+    const topOver = new THREE.Vector3(0, -0.15 - tl.seg.thickness / 2, 0).applyMatrix4(tl.mesh.matrixWorld).sub(sh).dot(up);
+    const boxLen = tl.body.shapes[0].halfExtents.y * 2;
+    if (!(topOver < 0.1 && topOver > 0.02)) throw new Error(`torso top ${(topOver * 100).toFixed(1)} cm above the shoulders`);
+    if (Math.abs(boxLen - sh.distanceTo(hip)) > 0.02) throw new Error("torso physics box changed");
+    out.torsoTopCm = +(topOver * 100).toFixed(1);
+  }
 
   // Settings (Y): opens, finger settings switch the gestures off, saved.
   {
