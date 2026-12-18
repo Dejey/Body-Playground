@@ -1598,8 +1598,18 @@ function buildCharHead(kind) {
     const nose = onHead(new THREE.Mesh(new THREE.CircleGeometry(0.014, 3), M.dark), 0, -0.043, 0.0006);
     nose.rotateZ(-Math.PI / 2);
     g.add(nose);
-    g.add(onHead(new THREE.Mesh(new THREE.PlaneGeometry(0.084, 0.022), M.dark), 0, -0.094, 0.0004));
-    for (let i = -2.5; i <= 2.5; i++) g.add(onHead(new THREE.Mesh(new THREE.BoxGeometry(0.0115, 0.017, 0.004), M.bone), i * 0.0135, -0.094, 0.002));
+    // His mouth is two rows of teeth that part when you talk or open your
+    // jaw (the usual drawn mouth is hidden on him): a dark gap between them
+    // grows, and the lower row drops.
+    const gap = onHead(new THREE.Mesh(new THREE.PlaneGeometry(0.078, 0.02), M.dark), 0, -0.078, 0.0012);
+    g.add(gap);
+    const upper = new THREE.Group(), lower = new THREE.Group();
+    for (let i = -2.5; i <= 2.5; i++) {
+      upper.add(onHead(new THREE.Mesh(new THREE.BoxGeometry(0.0115, 0.016, 0.006), M.bone), i * 0.0135, -0.068, 0.003));
+      lower.add(onHead(new THREE.Mesh(new THREE.BoxGeometry(0.0115, 0.016, 0.006), M.bone), i * 0.0128, -0.086, 0.003));
+    }
+    g.add(upper, lower);
+    g.userData.skull = { gap, lower, gapY: gap.position.y };
   } else if (kind === "bob") {
     // A glowing visor band across the forehead, an antenna, and ear pods.
     add(new THREE.CylinderGeometry(0.1335, 0.1335, 0.024, 40, 1, true, -1.25, 2.5), M.glow, 0, 0.056, 0);
@@ -3722,6 +3732,15 @@ function animateFace(face, level, dt, expr) {
   }
   // A curved, shut mouth is just the curve — no flat line under it.
   face.mouth.visible = !face.plain && !(face.arc.visible && face.open < 0.15);
+  // Boney talks with his teeth instead of the drawn mouth.
+  const extra = face.group.parent && face.group.parent.children.find((c) => c.userData.skull);
+  if (extra) {
+    const { gap, lower, gapY } = extra.userData.skull;
+    face.mouth.visible = face.arc.visible = false;
+    lower.position.set(0, -0.024 * o, -0.005 * o);
+    gap.scale.y = 0.35 + 1.9 * o;
+    gap.position.y = gapY - 0.012 * o;
+  }
   renderPaintView(face);
 }
 
