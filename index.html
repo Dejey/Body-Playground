@@ -112,6 +112,14 @@
     opacity: .55; margin: 14px 0 7px; font-weight: 600;
   }
   .cp-hats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .cp-chars { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 4px; }
+  .cp-char {
+    cursor: pointer; background: #222a3e; color: #eef2ff; border: 2px solid transparent; border-radius: 10px;
+    padding: 7px 8px; font: 800 13px system-ui, sans-serif; text-align: left; display: flex; gap: 8px; align-items: center;
+  }
+  .cp-char small { display: block; font-weight: 600; font-size: 10px; color: #8f9bc7; }
+  .cp-char i { width: 22px; height: 22px; border-radius: 50%; flex: none; box-shadow: inset 0 -4px 0 rgba(0,0,0,.25); }
+  .cp-char.active { border-color: #4f7cff; background: #2a3556; }
   .cp-hat {
     cursor: pointer; background: #222a3e; color: #cdd6ff;
     border: 1px solid transparent; border-radius: 8px;
@@ -371,6 +379,9 @@
 
 <div id="custom-panel">
   <div class="cp-head"><span>Avatar</span><button id="cp-close" title="Close (K)">&#10005;</button></div>
+
+  <div class="cp-label">Character</div>
+  <div class="cp-chars" id="cp-chars"></div>
 
   <div class="cp-label">Hat</div>
   <div class="cp-hats" id="cp-hats"></div>
@@ -1539,8 +1550,128 @@ loadMap(savedMap, false);   // deferred from above: needs setClub()
 const HEAD_R = 0.13;
 const LOOK_KEY = "bodyPlaygroundLook";
 
-const DEFAULT_LOOK = { hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100, phones: false, phonesColor: "#ff3b7a" };
+const DEFAULT_LOOK = { char: "billy", hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100, phones: false, phonesColor: "#ff3b7a" };
 const look = { ...DEFAULT_LOOK };
+
+// ---------------------------------------------------------------------------
+// Characters, one per age. Each is the same tracked body with its own colours,
+// a few parts on the head and body, and (Boney) thinner bones. The physics
+// shapes never change, so every character plays exactly the same.
+// ---------------------------------------------------------------------------
+const CHARACTERS = {
+  billy: { label: "Billy", era: "Modern age", skin: "#8fb0ff", body: "#4f7cff" },
+  boney: { label: "Boney", era: "Halloween age", skin: "#efe8d4", body: "#e3d9bf",
+    thin: { torso: 0.24, arm: 0.5, leg: 0.45, foot: 0.8 } },
+  bob: { label: "Bob", era: "Futuristic age", skin: "#e3e9f2", body: "#b4c0d0", metal: true },
+  bingo: { label: "Bingo", era: "Old age", skin: "#f1c7a3", body: "#6e5643" },
+};
+const CHAR_KEYS = Object.keys(CHARACTERS);
+const charOf = (k) => CHARACTERS[k] || CHARACTERS.billy;
+let charMatsCache = null;
+function charMats() {
+  if (charMatsCache) return charMatsCache;
+  const std = (color, o) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...o });
+  return (charMatsCache = {
+    dark: std(0x0b0d12, { roughness: 0.8 }),
+    bone: std(0xf3ecd8, { roughness: 0.75 }),
+    chrome: std(0xd7dee8, { metalness: 0.55, roughness: 0.3 }),
+    glow: new THREE.MeshBasicMaterial({ color: 0x39e6ff, toneMapped: false, side: THREE.DoubleSide }),
+    redGlow: new THREE.MeshBasicMaterial({ color: 0xff3355, toneMapped: false }),
+    hair: std(0xf2f1ea, { roughness: 0.9 }),
+    frame: std(0x3b2a18, { metalness: 0.3, roughness: 0.4 }),
+    bowtie: std(0xb3202a, { roughness: 0.6 }),
+  });
+}
+// Place a part on the head's surface (radius 0.13, face toward +z), facing out.
+function onHead(mesh, x, y, lift) {
+  const n = new THREE.Vector3(x, y, Math.sqrt(Math.max(0.13 * 0.13 - x * x - y * y, 0))).normalize();
+  mesh.position.copy(n).multiplyScalar(0.13 + (lift || 0));
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  return mesh;
+}
+function buildCharHead(kind) {
+  const g = new THREE.Group(), M = charMats();
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  if (kind === "boney") {
+    // Deep eye sockets around the eyes, a nose hole and a row of teeth.
+    for (const side of [-1, 1]) g.add(onHead(new THREE.Mesh(new THREE.CircleGeometry(0.036, 24), M.dark), side * 0.045, -0.012, 0.0005));
+    const nose = onHead(new THREE.Mesh(new THREE.CircleGeometry(0.014, 3), M.dark), 0, -0.043, 0.0006);
+    nose.rotateZ(-Math.PI / 2);
+    g.add(nose);
+    g.add(onHead(new THREE.Mesh(new THREE.PlaneGeometry(0.084, 0.022), M.dark), 0, -0.094, 0.0004));
+    for (let i = -2.5; i <= 2.5; i++) g.add(onHead(new THREE.Mesh(new THREE.BoxGeometry(0.0115, 0.017, 0.004), M.bone), i * 0.0135, -0.094, 0.002));
+  } else if (kind === "bob") {
+    // A glowing visor band across the forehead, an antenna, and ear pods.
+    add(new THREE.CylinderGeometry(0.1335, 0.1335, 0.024, 40, 1, true, -1.25, 2.5), M.glow, 0, 0.056, 0);
+    add(new THREE.CylinderGeometry(0.005, 0.005, 0.085, 8), M.chrome, 0, 0.17, 0);
+    add(new THREE.SphereGeometry(0.017, 12, 10), M.redGlow, 0, 0.215, 0);
+    for (const side of [-1, 1]) {
+      add(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 20), M.chrome, side * 0.125, -0.005, 0).rotation.z = Math.PI / 2;
+      add(new THREE.TorusGeometry(0.024, 0.0045, 8, 24), M.glow, side * 0.141, -0.005, 0).rotation.y = Math.PI / 2;
+    }
+  } else if (kind === "bingo") {
+    // Round glasses, a white mustache, white tufts of hair and a bow tie.
+    for (const side of [-1, 1]) {
+      g.add(onHead(new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.0035, 8, 28), M.frame), side * 0.045, -0.015, 0.006));
+      const tash = add(new THREE.SphereGeometry(0.03, 14, 10), M.hair, side * 0.024, -0.051, 0.115);
+      tash.scale.set(1.15, 0.4, 0.55);
+      tash.rotation.z = -side * 0.35;
+      const tuft = add(new THREE.SphereGeometry(0.05, 14, 10), M.hair, side * 0.11, 0.005, -0.04);
+      tuft.scale.set(0.55, 0.95, 1.05);
+      const tie = add(new THREE.ConeGeometry(0.03, 0.055, 4), M.bowtie, side * 0.03, -0.175, 0.125);
+      tie.rotation.z = side * Math.PI / 2;
+    }
+    add(new THREE.CylinderGeometry(0.003, 0.003, 0.03, 6), M.frame, 0, -0.01, 0.132).rotation.z = Math.PI / 2;
+    const back = add(new THREE.SphereGeometry(0.06, 14, 10), M.hair, 0, -0.025, -0.105);
+    back.scale.set(1.35, 0.7, 0.55);
+    add(new THREE.SphereGeometry(0.016, 10, 8), M.bowtie, 0, -0.175, 0.125);
+  }
+  return g;
+}
+// Parts that ride on a body tube. The tube's local y runs along it (shoulders
+// -> hips for the torso) and is stretched to its length; x/z stay true size.
+function buildCharSeg(kind, seg) {
+  const g = new THREE.Group(), M = charMats();
+  const ring = (r, tube, y, mat) => { const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 32), mat); m.rotation.x = Math.PI / 2; m.position.y = y; m.castShadow = true; g.add(m); };
+  if (kind === "boney" && seg.kind === "torso") {
+    for (let i = 0; i < 4; i++) ring(0.125 - i * 0.01, 0.013, -0.095 + i * 0.045, M.bone);
+    ring(0.095, 0.022, 0.14, M.bone);   // pelvis
+  } else if (kind === "bob") {
+    if (seg.kind === "torso") { ring(0.176, 0.009, -0.07, M.glow); ring(0.176, 0.009, 0.07, M.glow); }
+    else if (!/Foot/.test(seg.name)) ring(seg.thickness / 2 + 0.004, 0.0055, 0, M.glow);
+  }
+  return g;
+}
+function charThin(kind, seg) {
+  const t = charOf(kind).thin;
+  if (!t) return 1;
+  if (seg.kind === "torso") return t.torso;
+  if (/Foot/.test(seg.name)) return t.foot;
+  return /Arm|arm/.test(seg.name) ? t.arm : t.leg;
+}
+function disposeTree(o) { o.traverse((m) => { if (m.geometry) m.geometry.dispose(); }); }
+// Dress any avatar (yours or a friend's) as a character.
+function dressCharacter(target, kind) {
+  const c = charOf(kind);
+  if (target.charHead) { target.head.remove(target.charHead); disposeTree(target.charHead); }
+  target.charHead = buildCharHead(kind);
+  target.head.add(target.charHead);
+  for (const s of target.segs) {
+    const mesh = s.mesh, ud = mesh.userData;
+    if (ud.charDeco) { mesh.remove(ud.charDeco); disposeTree(ud.charDeco); }
+    ud.thin = charThin(kind, s.seg);
+    const deco = buildCharSeg(kind, s.seg);
+    deco.scale.set(1 / ud.thin, 1, 1 / ud.thin);   // undo the thin bones for the parts riding on them
+    mesh.add(deco);
+    ud.charDeco = deco;
+  }
+  // Brushed rather than mirror metal: a mirror has nothing here to reflect and goes black.
+  for (const [m, metal] of [[target.bodyMat, 0.5], [target.skinMat, 0.45]]) {
+    m.metalness = c.metal ? metal : 0;
+    m.roughness = c.metal ? 0.35 : m === target.skinMat ? 0.4 : 0.5;
+    m.needsUpdate = true;
+  }
+}
 
 const HAT_KINDS = [
   ["none", "None"], ["cap", "Cap"], ["tophat", "Top hat"],
@@ -1679,7 +1810,9 @@ function rebuildHat() {
   headMesh.add(hatGroup);
 }
 
+const myDress = { head: headMesh, segs: limbs, bodyMat: avatarMat, skinMat: jointMat, charHead: null };
 function applyLook() {
+  dressCharacter(myDress, look.char);
   jointMat.color.set(look.skin);
   avatarMat.color.set(look.body);
   for (const m of [avatarMat, jointMat]) {
@@ -1703,6 +1836,7 @@ function loadLook() {
     // visit: move that to the new solid default once. Any other choice stays.
     if (!saved.solid && look.opacity === 90) look.opacity = 100;
     look.phones = look.phones === true;
+    if (!CHARACTERS[look.char]) look.char = DEFAULT_LOOK.char;
     if (!/^#[0-9a-f]{6}$/i.test(look.phonesColor)) look.phonesColor = DEFAULT_LOOK.phonesColor;
   } catch (e) { /* ignore malformed */ }
 }
@@ -1715,6 +1849,18 @@ const swatchGroups = [
   { el: document.getElementById("cp-skins"), colors: SKIN_COLORS, key: "skin" },
   { el: document.getElementById("cp-bodies"), colors: BODY_COLORS, key: "body" },
 ];
+
+const charsEl = document.getElementById("cp-chars");
+for (const key of CHAR_KEYS) {
+  const c = CHARACTERS[key];
+  const b = document.createElement("button");
+  b.className = "cp-char";
+  b.dataset.char = key;
+  b.innerHTML = `<i style="background:${c.skin}"></i><span>${c.label}<small>${c.era}</small></span>`;
+  // Picking a character puts on its colours; you can still recolour after.
+  b.addEventListener("click", () => { look.char = key; look.skin = c.skin; look.body = c.body; applyLook(); });
+  charsEl.appendChild(b);
+}
 
 for (const [kind, label] of HAT_KINDS) {
   const b = document.createElement("button");
@@ -1747,6 +1893,7 @@ for (const group of swatchGroups) {
 opacityEl.addEventListener("input", () => { look.opacity = +opacityEl.value; applyLook(); });
 
 function syncPanel() {
+  for (const b of charsEl.children) b.classList.toggle("active", b.dataset.char === look.char);
   for (const b of hatsEl.children) b.classList.toggle("active", b.dataset.hat === look.hat);
   for (const group of swatchGroups) {
     const current = look[group.key].toLowerCase();
@@ -1913,7 +2060,8 @@ function placeCapsuleLimb(limb, posA, posB, dt, updateVel) {
 
   limb.mesh.position.copy(_mid);
   limb.mesh.quaternion.copy(_quat);
-  limb.mesh.scale.set(1, length / 0.3, 1);
+  const thin = limb.mesh.userData.thin || 1;
+  limb.mesh.scale.set(thin, length / 0.3, thin);
 
   limb.body.position.set(_mid.x, _mid.y, _mid.z);
   limb.body.quaternion.set(_quat.x, _quat.y, _quat.z, _quat.w);
@@ -5517,12 +5665,13 @@ function acceptCall(call, initiated = false) {
 }
 
 function lookForNet() {
-  return { hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body, phones: !!look.phones, phonesColor: look.phonesColor };
+  return { char: look.char, hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body, phones: !!look.phones, phonesColor: look.phonesColor };
 }
 
 function sanitizeLook(l) {
   const hex = (v, d) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
   return {
+    char: l && CHARACTERS[l.char] && Object.prototype.hasOwnProperty.call(CHARACTERS, l.char) ? l.char : "billy",
     hat: HAT_KINDS.some(([k]) => k === (l && l.hat)) ? l.hat : "none",
     hatColor: hex(l && l.hatColor, DEFAULT_LOOK.hatColor),
     skin: hex(l && l.skin, DEFAULT_LOOK.skin),
@@ -5577,6 +5726,7 @@ function setRemoteLook(p, l) {
   if (!p.rig) return;
   p.rig.bodyMat.color.set(p.look.body);
   p.rig.skinMat.color.set(p.look.skin);
+  dressCharacter(p.rig, p.look.char);
   setRemoteHat(p);
 }
 
@@ -5642,6 +5792,7 @@ function ensureRig(p) {
   p.look = lk;
   scene.add(group);
   setNameTag(p);
+  dressCharacter(p.rig, lk.char);
   setRemoteHat(p);
   if (p.paint) p.paintLoad = paintFromData(face.paint, p.paint);
   setFacePlain(face, !!p.plain);
@@ -5673,7 +5824,8 @@ function placeCapsuleMesh(mesh, a, b) {
   steadyAlign(mesh.userData.align || (mesh.userData.align = {}), _dir, _quat);
   mesh.position.copy(_mid);
   mesh.quaternion.copy(_quat);
-  mesh.scale.set(1, length / 0.3, 1);
+  const thin = mesh.userData.thin || 1;
+  mesh.scale.set(thin, length / 0.3, thin);
 }
 
 const _rSh = new THREE.Vector3();
@@ -6615,6 +6767,25 @@ async function selftestV24() {
   look.phones = phonesWas; applyLook();
   out.headphones = true;
 
+  // Characters: each button dresses you; Boney's bones are thin but the
+  // physics shapes aren't; friends' characters come through, junk doesn't.
+  const torsoLimb = limbs.find((l) => l.seg.kind === "torso");
+  const parts = {};
+  for (const key of CHAR_KEYS) {
+    document.querySelector(`#cp-chars [data-char="${key}"]`).click();
+    if (look.char !== key || look.skin !== CHARACTERS[key].skin) throw new Error(`picking ${key} didn't dress you`);
+    T.step(2, 0);
+    parts[key] = myDress.charHead.children.length + torsoLimb.mesh.userData.charDeco.children.length;
+    if (key !== "billy" && parts[key] < 3) throw new Error(`${key} has no character parts`);
+  }
+  document.querySelector('#cp-chars [data-char="boney"]').click(); T.step(2, 0);
+  if (!(torsoLimb.mesh.scale.x < 0.3)) throw new Error(`Boney's spine isn't thin (${torsoLimb.mesh.scale.x})`);
+  if (torsoLimb.body.shapes[0].halfExtents.x < 0.16) throw new Error("Boney's physics body got thin too");
+  if (sanitizeLook({ char: "bob" }).char !== "bob" || sanitizeLook({ char: "__proto__" }).char !== "billy" || sanitizeLook({}).char !== "billy") throw new Error("friend's character not checked");
+  document.querySelector('#cp-chars [data-char="billy"]').click(); T.step(2, 0);
+  if (torsoLimb.mesh.scale.x !== 1 || myDress.charHead.children.length) throw new Error("back to Billy left parts behind");
+  out.characters = parts;
+
   // The zoom-in hand model loads and runs on a crop.
   ensureHandModel();
   for (let i = 0; i < 300 && (firstP.loading || !firstP.cropLm) && !firstP.failed; i++) await new Promise((r) => setTimeout(r, 100));
@@ -7030,6 +7201,7 @@ if (params.has("demo")) {
     }
     if (params.has("blaster")) { toggleBlaster(); setInterval(() => { blaster.cool = 0; fireBlaster(); if (params.has("holdflash")) blaster.flashT = FLASH_TIME * 0.9; }, params.has("holdflash") ? 40 : 400); }
     if (params.has("phones")) { look.phones = true; applyLook(); }
+    if (CHARACTERS[params.get("char")]) { const c = CHARACTERS[params.get("char")]; look.char = params.get("char"); look.skin = c.skin; look.body = c.body; applyLook(); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
     window.__test.reset();
