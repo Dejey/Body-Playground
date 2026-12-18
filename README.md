@@ -32,7 +32,7 @@ It needs internet: three.js, cannon-es, MediaPipe and PeerJS load from CDNs.
 | U | Your character's weapon: Billy's foam blaster, Boney's pumpkin cannon, Bob's ray gun, Bingo's flintlock (U again puts it away). Finger-gun with your right hand, or Space, to shoot |
 | B | Edit mode: everything freezes; drag things to move them, scroll to lift, R to turn, P to pin it in place (even in mid-air), Delete to remove |
 | V | Voice: your avatar's mouth moves when you talk, and you can play with friends |
-| Y | Settings: finger-gun and pinch-to-turn on/off, pinch sensitivity, no-jitter hold, face expressions, skeleton preview, shadows, resolution |
+| Y | Settings: finger-gun and pinch-to-turn on/off, pinch sensitivity, jointed fingers on your avatar, old stretched-torso body, no-jitter hold, face expressions, skeleton preview, shadows, resolution |
 | T | Talk on or off |
 | F | Facecam: the camera on your avatar's face |
 | G | First person: see out of your avatar's eyes. Pinch thumb and index finger on your right hand to look right, left hand to look left, both to look forward (arrow keys work too) |

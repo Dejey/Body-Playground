@@ -468,6 +468,7 @@
   <div class="cp-label">Fingers</div>
   <button class="sp-btn" id="st-gun"></button>
   <button class="sp-btn" id="st-pinch"></button>
+  <button class="sp-btn" id="st-fingers"></button>
   <div class="cp-row"><span>Pinch sensitivity</span><input type="range" id="st-pinch-sens" min="0.5" max="2" step="0.1" /></div>
   <div class="cp-hint" id="st-pinch-hint"></div>
   <div class="cp-label">Tracking</div>
@@ -475,6 +476,7 @@
   <button class="sp-btn" id="st-expr"></button>
   <button class="sp-btn" id="st-skel"></button>
   <div class="cp-label">Graphics</div>
+  <button class="sp-btn" id="st-classic"></button>
   <button class="sp-btn" id="st-shadows"></button>
   <button class="sp-btn" id="st-fast"></button>
   <button class="sp-btn" id="st-reset">Reset settings</button>
@@ -667,7 +669,7 @@ const L = {
 // ---------------------------------------------------------------------------
 // Settings (Y): read early, since tracking and the game loop use them.
 const SETTINGS_KEY = "bodyPlaygroundSettings";
-const SETTINGS_DEFAULT = { fingerGun: true, pinchTurn: true, pinchSens: 1, hold: true, shadows: true, fast: false };
+const SETTINGS_DEFAULT = { fingerGun: true, pinchTurn: true, pinchSens: 1, fingers: false, classicTorso: false, hold: true, shadows: true, fast: false };
 var settings = { ...SETTINGS_DEFAULT };
 try {
   const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
@@ -1858,6 +1860,68 @@ function buildHair(kind, mat) {
 // direction, worked out in the head's own frame.
 const _hgW = new THREE.Vector3(), _hgQ = new THREE.Quaternion(), _hgD = new THREE.Vector3(), _hgP = new THREE.Vector3();
 const _hgDown = new THREE.Vector3(0, -1, 0);
+// ---------------------------------------------------------------------------
+// Jointed fingers (Settings): each avatar hand gets five fingers whose
+// joints follow the hand model's 3D points (real size, measured from the
+// wrist), eased a little. Hidden when that hand hasn't been seen lately.
+// ---------------------------------------------------------------------------
+const FINGER_BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12],
+  [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20], [5, 9], [9, 13], [13, 17]];
+const fingerR = (j) => (j <= 4 ? 0.017 : j >= 17 ? 0.012 : 0.0145);
+const FINGER_STALE_MS = 350;
+const _fgA = new THREE.Vector3(), _fgY = new THREE.Vector3(0, 1, 0);
+function buildFingers(mat) {
+  const g = new THREE.Group();
+  const joints = [], bones = [];
+  for (let j = 0; j < 21; j++) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(fingerR(j), 10, 8), mat);
+    m.castShadow = true; g.add(m); joints.push(m);
+  }
+  for (const [a, b] of FINGER_BONES) {
+    const r = Math.min(fingerR(a), fingerR(b));
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 10), mat);
+    m.castShadow = true; g.add(m); bones.push(m);
+  }
+  g.userData = { joints, bones, rel: Array.from({ length: 21 }, () => new THREE.Vector3()), fresh: false };
+  g.visible = false;
+  scene.add(g);
+  return g;
+}
+function updateFingers(dt) {
+  ["left", "right"].forEach((side, i) => {
+    const hand = hands[i];
+    const glove = hand.mesh.userData.glove;
+    const mat = glove ? glove.material : hand.mesh.material;
+    if (!hand.fingers) {
+      if (!settings.fingers) return;
+      hand.fingers = buildFingers(mat);
+    }
+    const g = hand.fingers, ud = g.userData;
+    const w = firstP.handW[side];
+    const live = settings.fingers && w && performance.now() - firstP.handAt[side] < FINGER_STALE_MS && hand.mesh.visible;
+    g.visible = !!live;
+    if (!live) { ud.fresh = false; return; }
+    for (const m of [...ud.joints, ...ud.bones]) if (m.material !== mat) m.material = mat;
+    // Camera's 3D hand space to ours (x mirrored, y up, z toward you).
+    const k = ud.fresh ? kOf(dt, 0.04) : 1;
+    for (let j = 0; j < 21; j++) {
+      _fgA.set(-(w[j].x - w[0].x), -(w[j].y - w[0].y), -(w[j].z - w[0].z));
+      ud.rel[j].lerp(_fgA, k);
+    }
+    ud.fresh = true;
+    const base = hand.mesh.position;
+    for (let j = 0; j < 21; j++) ud.joints[j].position.copy(base).add(ud.rel[j]);
+    ud.joints[0].visible = false;   // the palm ball is the wrist
+    FINGER_BONES.forEach(([a, b], n) => {
+      const A = ud.joints[a].position, B = ud.joints[b].position, bone = ud.bones[n];
+      const len = A.distanceTo(B);
+      bone.position.copy(A).add(B).multiplyScalar(0.5);
+      if (len > 1e-5) bone.quaternion.setFromUnitVectors(_fgY, _fgA.subVectors(B, A).divideScalar(len));
+      bone.scale.set(1, Math.max(len, 1e-4), 1);
+    });
+  });
+}
+
 function swingHair(target, dt) {
   const sw = target.hair && target.hair.userData.swing;
   if (!sw || !(dt > 0)) return;
@@ -2455,6 +2519,7 @@ function torsoMeshEnds(seg, a, b) {
   return _tsA.subVectors(b, a).multiplyScalar(len > 1e-6 ? d / len : 0).add(a);
 }
 function placeTorsoMesh(mesh, seg, a, b) {
+  if (settings.classicTorso) return;   // the old look: tube stretched shoulders to hips (setting)
   const top = torsoMeshEnds(seg, a, b);
   const length = Math.max(top.distanceTo(b), 0.05);
   mesh.position.copy(top).add(b).multiplyScalar(0.5);
@@ -5392,20 +5457,24 @@ function syncSettingsUI() {
   const onOff = (v) => (v ? "On" : "Off");
   stEl("st-gun").textContent = `Finger-gun shoots: ${onOff(settings.fingerGun)}`;
   stEl("st-pinch").textContent = `Pinch to turn (first person): ${onOff(settings.pinchTurn)}`;
+  stEl("st-fingers").textContent = `Jointed fingers on your avatar: ${onOff(settings.fingers)}`;
   stEl("st-pinch-sens").value = settings.pinchSens;
   stEl("st-pinch-hint").textContent = `Fingers count as pinched within ${Math.round(PINCH_ON_M * settings.pinchSens * 100)} cm` +
     (settings.pinchSens > 1.2 ? " (easier)" : settings.pinchSens < 0.8 ? " (stricter)" : "");
   stEl("st-hold").textContent = `Hold still when you're still (no jitter): ${onOff(settings.hold)}`;
   stEl("st-expr").textContent = `Copy my face expressions: ${onOff(auto.on)}`;
   stEl("st-skel").textContent = `Tracking skeleton in the corner: ${onOff(!document.body.classList.contains("no-skel"))}`;
+  stEl("st-classic").textContent = `Old body shape (stretched torso): ${onOff(settings.classicTorso)}`;
   stEl("st-shadows").textContent = `Shadows: ${onOff(settings.shadows)}`;
   stEl("st-fast").textContent = `Resolution: ${settings.fast ? "Fast (lower)" : "Sharp"}`;
 }
 const flip = (key) => () => { settings[key] = !settings[key]; saveSettings(); applyGraphics(); syncSettingsUI(); };
 stEl("st-gun").addEventListener("click", flip("fingerGun"));
 stEl("st-pinch").addEventListener("click", flip("pinchTurn"));
+stEl("st-fingers").addEventListener("click", () => { flip("fingers")(); if (settings.fingers) ensureHandModel(); });
 stEl("st-hold").addEventListener("click", flip("hold"));
 stEl("st-shadows").addEventListener("click", flip("shadows"));
+stEl("st-classic").addEventListener("click", flip("classicTorso"));
 stEl("st-fast").addEventListener("click", flip("fast"));
 stEl("st-pinch-sens").addEventListener("input", (e) => { settings.pinchSens = +e.target.value; saveSettings(); syncSettingsUI(); });
 stEl("st-skel").addEventListener("click", () => { setSkeletonShown(document.body.classList.contains("no-skel")); syncSettingsUI(); });
@@ -5465,7 +5534,7 @@ document.getElementById("face-btn").addEventListener("click", () => toggleFaceca
 const firstP = { yaw: 0, pitch: -0.15, lm: null, loading: false, failed: false, lastMs: 0,
                  gun: { left: false, right: false }, gunCount: { left: 0, right: 0 },
                  pinch: { left: false, right: false }, raw: { left: false, right: false }, count: { left: 0, right: 0 }, both: 0,
-                 miss: { left: 0, right: 0 }, gunMiss: { left: 0, right: 0 }, everyMs: 60, costMs: 0, poseImg: null, noseX: 0.5, keys: { left: false, right: false } };
+                 miss: { left: 0, right: 0 }, gunMiss: { left: 0, right: 0 }, handW: { left: null, right: null }, handAt: { left: 0, right: 0 }, everyMs: 60, costMs: 0, poseImg: null, noseX: 0.5, keys: { left: false, right: false } };
 const FP_TURN = 1.6;          // rad/s while pinching (~90°/s)
 // Thumb tip to index tip, in real centimetres from the hand model's 3D
 // points (the flat picture gets fooled by fingers that only line up from
@@ -5579,6 +5648,7 @@ function readPinches(result, gunRight, crop) {
     const h = seen[side] && seen[side].h;
     if (!w && !h) continue;
     const was = firstP.raw[side];
+    if (w && w.length >= 21) { firstP.handW[side] = w; firstP.handAt[side] = performance.now(); }
     if (isGunSign(w)) gunNow[side] = true;
     let pinched = false;
     if (w && w[4] && w[8]) {
@@ -5659,7 +5729,7 @@ function recordHands(full, crop) {
 }
 
 function tickHands(now) {
-  const wanted = streamCam === "first" || (blasterReady && blaster.held) || rec.on;
+  const wanted = streamCam === "first" || (blasterReady && blaster.held) || rec.on || settings.fingers;
   if (!wanted || !firstP.lm || video.readyState < 2) return;
   if (now - firstP.lastMs < firstP.everyMs) return;
   firstP.lastMs = now;
@@ -6149,6 +6219,7 @@ fpAuto.addEventListener("change", () => {
 });
 syncAutoUI();
 syncSettingsUI();   // here: it reads values set up further up the page than the panel code
+if (settings.fingers) ensureHandModel();
 
 // ---------------------------------------------------------------------------
 // Playing together — rooms, voice chat, and each other's avatars
@@ -6768,6 +6839,7 @@ function animate() {
   sampleVoice();
   animateFace(localFace, voice.level, dt, freshExpr());
   swingHair(myDress, dt);
+  updateFingers(dt);
   updateRemotePlayers(dt);
   netTick(dt);
   updateBlaster(dt);
@@ -7522,6 +7594,12 @@ async function selftestV24() {
     if (!(topOver < 0.1 && topOver > 0.02)) throw new Error(`torso top ${(topOver * 100).toFixed(1)} cm above the shoulders`);
     if (Math.abs(boxLen - sh.distanceTo(hip)) > 0.02) throw new Error("torso physics box changed");
     out.torsoTopCm = +(topOver * 100).toFixed(1);
+    // The old-body setting brings the stretched torso back.
+    stEl("st-classic").click(); T.step(2, 0); tl.mesh.updateMatrixWorld();
+    const oldTop = new THREE.Vector3(0, -0.15 - tl.seg.thickness / 2, 0).applyMatrix4(tl.mesh.matrixWorld).sub(sh).dot(up);
+    stEl("st-classic").click(); T.step(2, 0);
+    if (!(oldTop > 0.2)) throw new Error(`old body setting didn't stretch the torso (${oldTop.toFixed(2)})`);
+    out.oldTorsoTopCm = +(oldTop * 100).toFixed(1);
   }
 
   // Settings (Y): opens, finger settings switch the gestures off, saved.
@@ -7547,6 +7625,23 @@ async function selftestV24() {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "y" }));
     if (stEl("settings-panel").classList.contains("open")) throw new Error("Y didn't close settings");
     out.settings = true;
+
+    // Jointed fingers: off by default; on, a seen hand gets fingers that
+    // reach out to its fingertips; unseen, they hide.
+    if (hands[1].fingers && hands[1].fingers.visible) throw new Error("fingers showing while the setting is off");
+    stEl("st-fingers").click();
+    const fw = Array.from({ length: 21 }, (_, j) => ({ x: 0, y: -0.02 * Math.floor((j + 3) / 4), z: 0 }));
+    fw[8] = { x: 0, y: -0.17, z: 0 };   // index fingertip 17 cm above the wrist (camera y is down)
+    firstP.handW.right = fw; firstP.handAt.right = performance.now();
+    updateFingers(1 / 60);
+    const fg = hands[1].fingers;
+    const tipUp = fg && fg.visible ? fg.userData.joints[8].position.y - hands[1].mesh.position.y : NaN;
+    firstP.handAt.right = 0;
+    updateFingers(1 / 60);
+    const hidAfter = !fg.visible;
+    stEl("st-fingers").click();
+    if (!(Math.abs(tipUp - 0.17) < 0.005) || !hidAfter || settings.fingers) throw new Error(`jointed fingers wrong: tip ${tipUp}, hid ${hidAfter}`);
+    out.fingers = +(tipUp * 100).toFixed(1);
   }
 
   // Clothes: each choice adds cloth over the right tubes, boots beat pants on
@@ -8078,6 +8173,26 @@ if (params.has("demo")) {
     }
     if (params.has("blaster")) { toggleBlaster(); setInterval(() => { blaster.cool = 0; fireBlaster(); if (params.has("holdflash")) blaster.flashT = FLASH_TIME * 0.9; }, params.has("holdflash") ? 40 : 400); }
     if (params.has("phones")) { look.phones = true; applyLook(); }
+    if (params.has("fingerdemo")) {
+      // A made-up hand (camera space, metres, y down) curling and opening.
+      settings.fingers = true;
+      const open = [[0,0],[.025,-.025],[.045,-.045],[.06,-.065],[.07,-.085],[.025,-.09],[.028,-.125],[.03,-.15],[.031,-.17],
+        [.003,-.095],[.003,-.135],[.003,-.16],[.003,-.18],[-.018,-.09],[-.02,-.125],[-.021,-.148],[-.022,-.165],[-.036,-.08],[-.04,-.105],[-.042,-.12],[-.043,-.135]];
+      const fixedCurl = params.get("fingerdemo") === "" ? null : +params.get("fingerdemo");
+      setInterval(() => {
+        const c = fixedCurl ?? (Math.sin(performance.now() / 600) + 1) / 2;
+        for (const side of ["left", "right"]) {
+          const sx = side === "left" ? -1 : 1;
+          firstP.handW[side] = open.map(([x, y], j) => {
+            const f = j >= 5 ? (j - 5) % 4 : -1, k = j >= 5 ? 5 + Math.floor((j - 5) / 4) * 4 : 0;
+            if (f <= 0) return { x: x * sx, y, z: 0 };
+            const ky = open[k][1], cc = (side === "left" ? c : 1 - c) * (j >= 9 ? 1 : 0.3);
+            return { x: x * sx, y: ky + (y - ky) * (1 - 0.75 * cc), z: -0.025 * f * cc };
+          });
+          firstP.handAt[side] = performance.now();
+        }
+      }, 33);
+    }
     if (params.has("hair")) { look.hair = params.get("hair"); if (params.has("hc")) look.hairColor = "#" + params.get("hc"); applyLook(); }
     if (params.has("outfit")) { const [t, b, sh] = params.get("outfit").split(","); Object.assign(look, { top: t || "none", bottom: b || "none", shoes: sh || "none", extra: params.get("outfit").split(",")[3] || "none" }); if (params.has("tc")) look.topColor = "#" + params.get("tc"); for (const [q, k] of [["bc", "bottomColor"], ["shc", "shoesColor"], ["xc", "extraColor"]]) if (params.has(q)) look[k] = "#" + params.get(q); applyLook(); }
     if (CHARACTERS[params.get("char")]) { const c = CHARACTERS[params.get("char")]; look.char = params.get("char"); look.skin = c.skin; look.body = c.body; applyLook(); }
