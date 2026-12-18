@@ -1870,6 +1870,40 @@ const FINGER_BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9
 const fingerR = (j) => (j <= 4 ? 0.017 : j >= 17 ? 0.012 : 0.0145);
 const FINGER_STALE_MS = 350;
 const _fgA = new THREE.Vector3(), _fgY = new THREE.Vector3(0, 1, 0);
+// Each finger as a chain from the wrist; boneLen[j] is the bone ending at j.
+const FINGER_CHAINS = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [0, 9, 10, 11, 12], [0, 13, 14, 15, 16], [0, 17, 18, 19, 20]];
+const FINGER_PARENT = new Array(21).fill(0);
+for (const ch of FINGER_CHAINS) for (let c = 1; c < ch.length; c++) FINGER_PARENT[ch[c]] = ch[c - 1];
+const FINGER_JUMP = 0.035;   // mean joint move (m) in one reading that needs a second look
+const _fgR = Array.from({ length: 21 }, () => new THREE.Vector3());
+function meanGap(a, b) { let t = 0; for (let j = 1; j < 21; j++) t += a[j].distanceTo(b[j]); return t / 20; }
+// One reading from the hand model. A sudden big change is held back until
+// the next reading agrees with it (a real move) — a one-off misread (the
+// other hand, a mirrored hand, motion blur) never shows. Accepted readings
+// also teach the real length of each bone.
+function takeFingerReading(ud, w) {
+  for (let j = 0; j < 21; j++) _fgR[j].set(-(w[j].x - w[0].x), -(w[j].y - w[0].y), -(w[j].z - w[0].z));
+  for (let j = 1; j < 21; j++) {
+    const l = _fgR[j].distanceTo(_fgR[FINGER_PARENT[j]]);
+    if (!(l > 0.004 && l < 0.12)) return false;   // not a hand
+  }
+  if (ud.hasTarget && meanGap(_fgR, ud.target) > FINGER_JUMP) {
+    const confirmed = ud.hasPending && meanGap(_fgR, ud.pending) < FINGER_JUMP * 0.6;
+    if (!confirmed && ud.rejects < 3) {
+      for (let j = 0; j < 21; j++) ud.pending[j].copy(_fgR[j]);
+      ud.hasPending = true; ud.rejects++;
+      return false;
+    }
+  }
+  for (let j = 0; j < 21; j++) ud.target[j].copy(_fgR[j]);
+  ud.hasTarget = true; ud.hasPending = false; ud.rejects = 0;
+  for (let j = 1; j < 21; j++) {
+    const l = _fgR[j].distanceTo(_fgR[FINGER_PARENT[j]]), cur = ud.boneLen[j];
+    if (!cur) ud.boneLen[j] = l;
+    else if (Math.abs(l - cur) < cur * 0.4) ud.boneLen[j] += (l - cur) * 0.05;   // a slow, outlier-proof average
+  }
+  return true;
+}
 function buildFingers(mat) {
   const g = new THREE.Group();
   const joints = [], bones = [];
@@ -1882,7 +1916,9 @@ function buildFingers(mat) {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 10), mat);
     m.castShadow = true; g.add(m); bones.push(m);
   }
-  g.userData = { joints, bones, rel: Array.from({ length: 21 }, () => new THREE.Vector3()), fresh: false };
+  const v21 = () => Array.from({ length: 21 }, () => new THREE.Vector3());
+  g.userData = { joints, bones, rel: v21(), target: v21(), pending: v21(), shown: v21(), boneLen: new Array(21).fill(0),
+                 fresh: false, lastAt: 0, hasTarget: false, hasPending: false, rejects: 0 };
   g.visible = false;
   scene.add(g);
   return g;
@@ -1900,17 +1936,34 @@ function updateFingers(dt) {
     const w = firstP.handW[side];
     const live = settings.fingers && w && performance.now() - firstP.handAt[side] < FINGER_STALE_MS && hand.mesh.visible;
     g.visible = !!live;
-    if (!live) { ud.fresh = false; return; }
+    if (!live) { ud.fresh = false; ud.hasTarget = false; ud.hasPending = false; return; }
     for (const m of [...ud.joints, ...ud.bones]) if (m.material !== mat) m.material = mat;
-    // Camera's 3D hand space to ours (x mirrored, y up, z toward you).
-    const k = ud.fresh ? kOf(dt, 0.04) : 1;
+    // A new reading: camera's 3D hand space to ours (x mirrored, y up, z
+    // toward you), measured from the wrist.
+    if (firstP.handAt[side] !== ud.lastAt) {
+      ud.lastAt = firstP.handAt[side];
+      takeFingerReading(ud, w);
+    }
+    // Ease toward the accepted hand: small wobbles slowly, real moves fast.
     for (let j = 0; j < 21; j++) {
-      _fgA.set(-(w[j].x - w[0].x), -(w[j].y - w[0].y), -(w[j].z - w[0].z));
-      ud.rel[j].lerp(_fgA, k);
+      const d = ud.rel[j].distanceTo(ud.target[j]);
+      ud.rel[j].lerp(ud.target[j], ud.fresh ? adaptK(dt, d, 0.004, 0.03, 0.12, 0.03) : 1);
     }
     ud.fresh = true;
+    // Rebuild each finger from the wrist out at its learned bone lengths, so
+    // a noisy reading can bend a finger but never stretch or snap it.
+    for (const chain of FINGER_CHAINS) {
+      ud.shown[0].set(0, 0, 0);
+      for (let c = 1; c < chain.length; c++) {
+        const a = chain[c - 1], b = chain[c];
+        _fgA.subVectors(ud.rel[b], ud.shown[a]);
+        const len = ud.boneLen[b] || _fgA.length();
+        if (_fgA.lengthSq() > 1e-10) _fgA.setLength(len);
+        ud.shown[b].copy(ud.shown[a]).add(_fgA);
+      }
+    }
     const base = hand.mesh.position;
-    for (let j = 0; j < 21; j++) ud.joints[j].position.copy(base).add(ud.rel[j]);
+    for (let j = 0; j < 21; j++) ud.joints[j].position.copy(base).add(ud.shown[j]);
     ud.joints[0].visible = false;   // the palm ball is the wrist
     FINGER_BONES.forEach(([a, b], n) => {
       const A = ud.joints[a].position, B = ud.joints[b].position, bone = ud.bones[n];
@@ -5636,6 +5689,17 @@ function assignHands(hands) {
 
 // crop: hand points found by zooming in on each wrist (sharper, and only
 // ever that hand) — used before the whole-picture reading when present.
+// Two readings of one hand (zoomed-in and whole picture): where they agree,
+// their average is steadier than either; where they don't, trust the zoom.
+function fuseHands(a, b) {
+  if (!b || b.length < 21) return a;
+  let gap = 0;
+  for (let j = 1; j < 21; j++) {
+    gap += Math.hypot((a[j].x - a[0].x) - (b[j].x - b[0].x), (a[j].y - a[0].y) - (b[j].y - b[0].y), (a[j].z - a[0].z) - (b[j].z - b[0].z));
+  }
+  if (gap / 20 > 0.025) return a;
+  return a.map((q, j) => ({ x: (q.x - a[0].x + b[j].x - b[0].x) / 2, y: (q.y - a[0].y + b[j].y - b[0].y) / 2, z: (q.z - a[0].z + b[j].z - b[0].z) / 2 }));
+}
 function readPinches(result, gunRight, crop) {
   const now = { left: false, right: false };
   const gunNow = { left: false, right: false };
@@ -5648,7 +5712,8 @@ function readPinches(result, gunRight, crop) {
     const h = seen[side] && seen[side].h;
     if (!w && !h) continue;
     const was = firstP.raw[side];
-    if (w && w.length >= 21) { firstP.handW[side] = w; firstP.handAt[side] = performance.now(); }
+    const wf = seen[side] && seen[side].w;
+    if (w && w.length >= 21) { firstP.handW[side] = crop && crop[side] && wf ? fuseHands(crop[side], wf) : w; firstP.handAt[side] = performance.now(); }
     if (isGunSign(w)) gunNow[side] = true;
     let pinched = false;
     if (w && w[4] && w[8]) {
@@ -7630,8 +7695,8 @@ async function selftestV24() {
     // reach out to its fingertips; unseen, they hide.
     if (hands[1].fingers && hands[1].fingers.visible) throw new Error("fingers showing while the setting is off");
     stEl("st-fingers").click();
-    const fw = Array.from({ length: 21 }, (_, j) => ({ x: 0, y: -0.02 * Math.floor((j + 3) / 4), z: 0 }));
-    fw[8] = { x: 0, y: -0.17, z: 0 };   // index fingertip 17 cm above the wrist (camera y is down)
+    // A flat open hand; index fingertip 17 cm above the wrist (camera y is down).
+    const fw = Array.from({ length: 21 }, (_, j) => { const f = j ? Math.floor((j - 1) / 4) : 0, c = j ? (j - 1) % 4 + 1 : 0; return { x: (f - 2) * 0.02, y: j ? -0.065 - 0.035 * (c - 1) : 0, z: 0 }; });
     firstP.handW.right = fw; firstP.handAt.right = performance.now();
     updateFingers(1 / 60);
     const fg = hands[1].fingers;
@@ -7639,6 +7704,33 @@ async function selftestV24() {
     firstP.handAt.right = 0;
     updateFingers(1 / 60);
     const hidAfter = !fg.visible;
+    // Glitches: a one-off wild reading doesn't show; a stretched finger stays
+    // its learned length; a real new pose (two readings agree) comes through.
+    const feedHand = (pts) => { firstP.handW.right = pts; firstP.handAt.right = performance.now() + Math.random(); for (let i = 0; i < 20; i++) updateFingers(1 / 60); };
+    const handOpen = Array.from({ length: 21 }, (_, j) => { const f = j ? Math.floor((j - 1) / 4) : 0, c = j ? (j - 1) % 4 + 1 : 0; return { x: (f - 2) * 0.02, y: -0.03 * c - (j ? 0.03 : 0), z: 0 }; });
+    for (let i = 0; i < 6; i++) feedHand(handOpen);
+    const tip = () => fg.userData.joints[8].position.clone().sub(hands[1].mesh.position);
+    const tip0 = tip();
+    const wild = handOpen.map((q, j) => ({ x: q.x + (j ? 0.06 : 0), y: q.y * -1, z: q.z + (j ? 0.05 : 0) }));
+    feedHand(wild);
+    const spike = tip().distanceTo(tip0);
+    const stretched = handOpen.map((q, j) => (j === 8 ? { x: q.x, y: q.y - 0.06, z: q.z } : q));
+    feedHand(stretched);
+    const tipBone = fg.userData.joints[8].position.distanceTo(fg.userData.joints[7].position);
+    const curlAt = [null, { y: -0.085, z: -0.025 }, { y: -0.075, z: -0.05 }, { y: -0.05, z: -0.055 }];
+    const fist = handOpen.map((q, j) => (j > 4 && (j - 1) % 4 >= 1 ? { x: q.x, ...curlAt[(j - 1) % 4] } : q));
+    feedHand(fist); feedHand(fist);
+    const moved = tip().distanceTo(tip0);
+    firstP.handAt.right = 0; updateFingers(1 / 60);
+    if (spike > 0.01 || Math.abs(tipBone - 0.03) > 0.006 || moved < 0.05) throw new Error(`finger glitch guard: spike ${spike.toFixed(3)}, tip bone ${tipBone.toFixed(3)}, real move ${moved.toFixed(3)}`);
+    {
+      const A = Array.from({ length: 21 }, (_, j) => ({ x: j * 0.004, y: -j * 0.006, z: 0 }));
+      const B = A.map((q, j) => ({ x: q.x + 0.5, y: q.y + (j === 10 ? 0.004 : 0), z: q.z }));   // same hand, other origin, one joint 4 mm off
+      const F = fuseHands(A, B);
+      const far = fuseHands(A, A.map((q, j) => ({ x: q.x, y: q.y - j * 0.01, z: q.z })));
+      if (Math.abs(F[10].y - (A[10].y + 0.002)) > 1e-6 || far !== A) throw new Error("hand fusing wrong");
+    }
+    out.fingerGuard = { spikeMm: Math.round(spike * 1000), tipBoneMm: Math.round(tipBone * 1000), moveMm: Math.round(moved * 1000) };
     stEl("st-fingers").click();
     if (!(Math.abs(tipUp - 0.17) < 0.005) || !hidAfter || settings.fingers) throw new Error(`jointed fingers wrong: tip ${tipUp}, hid ${hidAfter}`);
     out.fingers = +(tipUp * 100).toFixed(1);
