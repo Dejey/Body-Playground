@@ -1891,7 +1891,7 @@ const _fgA = new THREE.Vector3(), _fgY = new THREE.Vector3(0, 1, 0);
 const FINGER_CHAINS = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [0, 9, 10, 11, 12], [0, 13, 14, 15, 16], [0, 17, 18, 19, 20]];
 const FINGER_PARENT = new Array(21).fill(0);
 for (const ch of FINGER_CHAINS) for (let c = 1; c < ch.length; c++) FINGER_PARENT[ch[c]] = ch[c - 1];
-const FINGER_JUMP = 0.035;   // mean joint move (m) in one reading that needs a second look
+const FINGER_JUMP = 0.05;    // mean joint move (m) in one reading that needs a second look
 const _fgR = Array.from({ length: 21 }, () => new THREE.Vector3());
 function meanGap(a, b) { let t = 0; for (let j = 1; j < 21; j++) t += a[j].distanceTo(b[j]); return t / 20; }
 // One reading from the hand model. A sudden big change is held back until
@@ -1987,7 +1987,7 @@ function updateFingers(dt) {
     // Ease toward the accepted hand: small wobbles slowly, real moves fast.
     for (let j = 0; j < 21; j++) {
       const d = ud.rel[j].distanceTo(ud.target[j]);
-      ud.rel[j].lerp(ud.target[j], ud.fresh ? adaptK(dt, d, 0.004, 0.03, 0.12, 0.03) : 1);
+      ud.rel[j].lerp(ud.target[j], ud.fresh ? adaptK(dt, d, 0.004, 0.025, 0.06, 0.012) : 1);
     }
     ud.fresh = true;
     // Rebuild each finger from the wrist out. A bone keeps the length the
@@ -5869,7 +5869,13 @@ function tickHands(now) {
   const t0 = performance.now();
   let crop = {}, full = null;
   try { crop = cropHands(); } catch (e) { crop = {}; }
-  try { full = firstP.lm.detectForVideo(video, now); } catch (e) { return; }
+  // The zoomed-in reads are the good ones. The whole picture is only needed
+  // when a zoom missed its hand (or now and then, to catch a hand the body
+  // model lost) — skipping it saves a third of the work, so more readings.
+  firstP.fullTick = (firstP.fullTick || 0) + 1;
+  const needFull = !(crop.left && crop.right) || firstP.fullTick % 4 === 0;
+  if (needFull) { try { full = firstP.lm.detectForVideo(video, now); } catch (e) { return; } }
+  else full = { landmarks: [], worldLandmarks: [] };
   readPinches(full, undefined, crop);
   recordHands(full, crop);
   // As often as this PC manages: ~30 readings a second when it's quick.
