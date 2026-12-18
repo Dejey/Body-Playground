@@ -383,6 +383,10 @@
   <div class="cp-label">Character</div>
   <div class="cp-chars" id="cp-chars"></div>
 
+  <div class="cp-label">Hair</div>
+  <div class="cp-hats cp-clothes" id="cp-hair"></div>
+  <div class="cp-swatches" id="cp-hair-colors"></div>
+
   <div class="cp-label">Hat</div>
   <div class="cp-hats" id="cp-hats"></div>
 
@@ -1568,7 +1572,7 @@ const LOOK_KEY = "bodyPlaygroundLook";
 
 const DEFAULT_LOOK = { char: "billy", hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100, phones: false, phonesColor: "#ff3b7a",
   top: "none", topColor: "#ff5a5a", bottom: "none", bottomColor: "#2f4a7a", shoes: "none", shoesColor: "#f5f7ff",
-  extra: "none", extraColor: "#ff5a5a" };
+  extra: "none", extraColor: "#ff5a5a", hair: "none", hairColor: "#3a2416" };
 const look = { ...DEFAULT_LOOK };
 
 // ---------------------------------------------------------------------------
@@ -1727,6 +1731,115 @@ const CLOTH_COVER = {
 // boots over pants.
 const CLOTH_LAYER = { top: 0.008, bottom: 0.012, shoes: 0.016, extra: 0.02 };
 const kindOk = (list, v) => list.some(([k]) => k === v);
+const HAIR_KINDS = [["none", "None"], ["short", "Short"], ["buzz", "Buzz cut"], ["spiky", "Spiky"], ["long", "Long"],
+  ["ponytail", "Ponytail"], ["bun", "Bun"], ["afro", "Afro"], ["mohawk", "Mohawk"]];
+const HAIR_COLORS = ["#1d1410", "#3a2416", "#7a4a26", "#e8c36a", "#c8551e", "#eeeeee", "#ff7ac0", "#4f9dff"];
+// Hair sits on the head (radius 0.13, face toward +z) and stays above the
+// brows so it never covers the face.
+function buildHair(kind, mat) {
+  const g = new THREE.Group();
+  const add = (geo, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  // A cap over the top of the head, tipped back so the front edge clears the brows.
+  const cap = (r, depth, tilt) => { const m = add(new THREE.SphereGeometry(r, 28, 14, 0, Math.PI * 2, 0, Math.PI * depth), 0, 0.004, -0.006); m.rotation.x = -tilt; return m; };
+  if (kind === "short") {
+    cap(0.137, 0.46, 0.32);
+    const swoop = add(new THREE.SphereGeometry(0.05, 14, 10), 0.03, 0.105, 0.065);
+    swoop.scale.set(1.6, 0.45, 1); swoop.rotation.z = -0.2;
+  } else if (kind === "buzz") {
+    cap(0.1335, 0.5, 0.42);
+  } else if (kind === "spiky") {
+    cap(0.136, 0.44, 0.32);
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2, tip = 0.35 + 0.25 * (i % 2);
+      const dir = new THREE.Vector3(Math.sin(a) * tip, 1, Math.cos(a) * tip - 0.25).normalize();
+      const spike = add(new THREE.ConeGeometry(0.03, 0.08, 8), 0, 0, 0);
+      spike.position.copy(dir).multiplyScalar(0.14);
+      spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    }
+    add(new THREE.ConeGeometry(0.032, 0.09, 8), 0, 0.17, -0.01);
+  } else if (kind === "long") {
+    cap(0.137, 0.46, 0.32);
+    // Down the back and sides to the shoulders, open at the face. It hangs
+    // from the crown and swings a little (see swingHair).
+    const pivot = new THREE.Group(); pivot.position.set(0, 0.06, -0.01); g.add(pivot);
+    const back = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.158, 0.22, 28, 1, true, Math.PI * 0.27, Math.PI * 1.46), mat);
+    back.position.set(0, -0.14, 0.005); back.castShadow = true;
+    pivot.add(back);
+    mat.side = THREE.DoubleSide;
+    g.userData.swing = { pivot, amount: 0.35, limit: 0.5 };
+  } else if (kind === "ponytail") {
+    cap(0.137, 0.5, 0.38);
+    add(new THREE.SphereGeometry(0.03, 12, 10), 0, 0.06, -0.135);
+    // The tail hangs from the tie and swings freely.
+    const pivot = new THREE.Group(); pivot.position.set(0, 0.06, -0.14); g.add(pivot);
+    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.13, 6, 12), mat);
+    tail.position.y = -0.085; tail.castShadow = true;
+    pivot.add(tail);
+    g.userData.swing = { pivot, amount: 1, limit: 1.3, back: true };
+  } else if (kind === "bun") {
+    cap(0.136, 0.5, 0.4);
+    add(new THREE.SphereGeometry(0.055, 16, 12), 0, 0.13, -0.06);
+  } else if (kind === "afro") {
+    const big = add(new THREE.SphereGeometry(0.2, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.6), 0, 0.0, -0.045);
+    big.rotation.x = -0.55;
+    big.material.side = THREE.DoubleSide;
+  } else if (kind === "mohawk") {
+    // A narrow crest from forehead to nape, topped with spikes.
+    const crest = add(new THREE.SphereGeometry(0.135, 24, 16), 0, 0.012, -0.012);
+    crest.scale.set(0.24, 1.08, 1.04);
+    for (let i = 0; i < 7; i++) {
+      const a = -0.95 + i * 0.34;   // front (+z) over the top to the back
+      const n = new THREE.Vector3(0, Math.cos(a), -Math.sin(a));
+      const spike = add(new THREE.ConeGeometry(0.024, 0.075, 8), 0, 0, 0);
+      spike.position.copy(n).multiplyScalar(0.15).add(new THREE.Vector3(0, 0.012, -0.012));
+      spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    }
+  }
+  return g;
+}
+// Hanging hair swings: it wants to hang along gravity, and when your head
+// moves it lags behind and swings back — a damped spring on the hang
+// direction, worked out in the head's own frame.
+const _hgW = new THREE.Vector3(), _hgQ = new THREE.Quaternion(), _hgD = new THREE.Vector3(), _hgP = new THREE.Vector3();
+const _hgDown = new THREE.Vector3(0, -1, 0);
+function swingHair(target, dt) {
+  const sw = target.hair && target.hair.userData.swing;
+  if (!sw || !(dt > 0)) return;
+  dt = Math.min(dt, 0.05);
+  const head = target.head;
+  head.getWorldPosition(_hgP);
+  head.getWorldQuaternion(_hgQ);
+  const st = sw.st || (sw.st = { p: _hgP.clone(), v: new THREE.Vector3(), a: new THREE.Vector3(), d: new THREE.Vector3(0, -1, 0), dv: new THREE.Vector3() });
+  // Head velocity and (smoothed, capped) acceleration, from tracking.
+  _hgW.subVectors(_hgP, st.p).divideScalar(dt);
+  st.p.copy(_hgP);
+  _hgD.subVectors(_hgW, st.v).divideScalar(dt);
+  st.v.copy(_hgW);
+  if (_hgD.length() > 40) _hgD.setLength(40);
+  st.a.lerp(_hgD, kOf(dt, 0.05));
+  // Felt gravity = gravity minus the head's acceleration, in head space.
+  _hgW.set(-st.a.x, -9.8 - st.a.y, -st.a.z).applyQuaternion(_hgQ.invert()).normalize();
+  // Spring the hang direction toward it.
+  st.dv.addScaledVector(_hgW.sub(st.d), 90 * dt).multiplyScalar(Math.exp(-dt * 7));
+  st.d.addScaledVector(st.dv, dt).normalize();
+  // Keep it hanging behind (ponytail) and within its limit, then turn the pivot.
+  _hgD.copy(st.d);
+  if (sw.back && _hgD.z > -0.08) _hgD.z = -0.08;
+  _hgD.y = Math.min(_hgD.y, -0.2);
+  _hgD.normalize();
+  _hgQ.setFromUnitVectors(_hgDown, _hgD);
+  const ang = 2 * Math.acos(Math.min(1, Math.abs(_hgQ.w)));
+  const want = Math.min(ang * sw.amount, sw.limit);
+  sw.pivot.quaternion.identity();
+  if (ang > 1e-4) sw.pivot.quaternion.slerp(_hgQ, want / ang);
+}
+function dressHair(target, l) {
+  const mat = target.hairMat || (target.hairMat = new THREE.MeshStandardMaterial({ roughness: 0.75 }));
+  mat.color.set(l.hairColor);
+  if (target.hair) { target.head.remove(target.hair); disposeTree(target.hair); }
+  target.hair = buildHair(l.hair, mat);
+  target.head.add(target.hair);
+}
 function dressClothes(target, l) {
   const mats = target.clothMats || (target.clothMats = {
     top: new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide }),
@@ -1776,6 +1889,10 @@ function dressClothes(target, l) {
       if (l.top === "tuxedo") ring(g, r + 0.012, 0.012, 0.13, mats.white);   // shirt cuffs
       if (l.top === "sweater") ring(g, r + 0.011, 0.013, 0.14, mats.top);
     }
+    // Over Boney's thin bones the clothes keep their normal size, so they
+    // hang over the skeleton (ribs and all) like real clothes.
+    const thin = ud.thin || 1;
+    g.scale.set(1 / thin, 1, 1 / thin);
     if (g.children.length) { mesh.add(g); ud.cloth = g; }
   }
   // Pieces on the head: a hood, and the shirt front, tie or bow tie under
@@ -1962,6 +2079,7 @@ const myDress = { head: headMesh, segs: limbs, hands, bodyMat: avatarMat, skinMa
 function applyLook() {
   dressCharacter(myDress, look.char);
   dressClothes(myDress, look);
+  dressHair(myDress, look);
   if (blasterReady && blaster.held) equipWeapon();
   jointMat.color.set(look.skin);
   avatarMat.color.set(look.body);
@@ -1991,7 +2109,8 @@ function loadLook() {
     if (!kindOk(BOTTOM_KINDS, look.bottom)) look.bottom = "none";
     if (!kindOk(SHOE_KINDS, look.shoes)) look.shoes = "none";
     if (!kindOk(EXTRA_KINDS, look.extra)) look.extra = "none";
-    for (const k of ["topColor", "bottomColor", "shoesColor", "extraColor"]) if (!/^#[0-9a-f]{6}$/i.test(look[k])) look[k] = DEFAULT_LOOK[k];
+    if (!kindOk(HAIR_KINDS, look.hair)) look.hair = "none";
+    for (const k of ["topColor", "bottomColor", "shoesColor", "extraColor", "hairColor"]) if (!/^#[0-9a-f]{6}$/i.test(look[k])) look[k] = DEFAULT_LOOK[k];
     if (!/^#[0-9a-f]{6}$/i.test(look.phonesColor)) look.phonesColor = DEFAULT_LOOK.phonesColor;
   } catch (e) { /* ignore malformed */ }
 }
@@ -2007,12 +2126,14 @@ const swatchGroups = [
   { el: document.getElementById("cp-bottom-colors"), colors: CLOTH_COLORS, key: "bottomColor" },
   { el: document.getElementById("cp-shoes-colors"), colors: CLOTH_COLORS, key: "shoesColor" },
   { el: document.getElementById("cp-extra-colors"), colors: CLOTH_COLORS, key: "extraColor" },
+  { el: document.getElementById("cp-hair-colors"), colors: HAIR_COLORS, key: "hairColor" },
 ];
 const clothRows = [
   { el: document.getElementById("cp-tops"), kinds: TOP_KINDS, key: "top" },
   { el: document.getElementById("cp-bottoms"), kinds: BOTTOM_KINDS, key: "bottom" },
   { el: document.getElementById("cp-shoes"), kinds: SHOE_KINDS, key: "shoes" },
   { el: document.getElementById("cp-extras"), kinds: EXTRA_KINDS, key: "extra" },
+  { el: document.getElementById("cp-hair"), kinds: HAIR_KINDS, key: "hair" },
 ];
 for (const row of clothRows) {
   for (const [kind, label] of row.kinds) {
@@ -6025,7 +6146,7 @@ function acceptCall(call, initiated = false) {
 
 function lookForNet() {
   return { char: look.char, hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body, phones: !!look.phones, phonesColor: look.phonesColor,
-    top: look.top, topColor: look.topColor, bottom: look.bottom, bottomColor: look.bottomColor, shoes: look.shoes, shoesColor: look.shoesColor, extra: look.extra, extraColor: look.extraColor };
+    top: look.top, topColor: look.topColor, bottom: look.bottom, bottomColor: look.bottomColor, shoes: look.shoes, shoesColor: look.shoesColor, extra: look.extra, extraColor: look.extraColor, hair: look.hair, hairColor: look.hairColor };
 }
 
 function sanitizeLook(l) {
@@ -6046,6 +6167,8 @@ function sanitizeLook(l) {
     shoesColor: hex(l && l.shoesColor, DEFAULT_LOOK.shoesColor),
     extra: kindOk(EXTRA_KINDS, l && l.extra) ? l.extra : "none",
     extraColor: hex(l && l.extraColor, DEFAULT_LOOK.extraColor),
+    hair: kindOk(HAIR_KINDS, l && l.hair) ? l.hair : "none",
+    hairColor: hex(l && l.hairColor, DEFAULT_LOOK.hairColor),
   };
 }
 
@@ -6096,6 +6219,7 @@ function setRemoteLook(p, l) {
   p.rig.skinMat.color.set(p.look.skin);
   dressCharacter(p.rig, p.look.char);
   dressClothes(p.rig, p.look);
+  dressHair(p.rig, p.look);
   setRemoteHat(p);
 }
 
@@ -6163,6 +6287,7 @@ function ensureRig(p) {
   setNameTag(p);
   dressCharacter(p.rig, lk.char);
   dressClothes(p.rig, lk);
+  dressHair(p.rig, lk);
   setRemoteHat(p);
   if (p.paint) p.paintLoad = paintFromData(face.paint, p.paint);
   setFacePlain(face, !!p.plain);
@@ -6240,6 +6365,7 @@ function updateRemotePlayers(dt) {
     poseRig(p.rig, p.cur);
     const stale = now - p.lastSeen > 1500;
     animateFace(p.rig.face, stale ? 0 : p.mouthTarget, dt, stale ? null : p.expr);
+    swingHair(p.rig, dt);
   }
 }
 
@@ -6434,6 +6560,7 @@ function animate() {
 
   sampleVoice();
   animateFace(localFace, voice.level, dt, freshExpr());
+  swingHair(myDress, dt);
   updateRemotePlayers(dt);
   netTick(dt);
   updateBlaster(dt);
@@ -7184,6 +7311,31 @@ async function selftestV24() {
     for (const row of clothRows) row.el.querySelector('[data-kind="none"]').click();
     if (clothOn() || myDress.neckwear.children.length || hands.some((h) => h.mesh.userData.glove)) throw new Error("clothes didn't come off");
     out.clothes = true;
+    // Hair: every style builds, colours apply, and none is bald again.
+    const hairParts = {};
+    for (const [k] of HAIR_KINDS) {
+      document.querySelector(`#cp-hair [data-kind="${k}"]`).click();
+      hairParts[k] = myDress.hair.children.length;
+      if (k !== "none" && !hairParts[k]) throw new Error(`${k} hair is missing`);
+    }
+    document.querySelector('#cp-hair-colors [data-color]').click();
+    if (myDress.hairMat.color.getHexString() !== HAIR_COLORS[0].slice(1)) throw new Error("hair colour didn't apply");
+    if (sanitizeLook({ hair: "wig" }).hair !== "none" || sanitizeLook({ hair: "afro" }).hair !== "afro") throw new Error("friend's hair not checked");
+    document.querySelector('#cp-hair [data-kind="none"]').click();
+    if (myDress.hair.children.length) throw new Error("hair didn't come off");
+    out.hair = hairParts;
+    {
+      const t = { head: new THREE.Object3D(), hair: buildHair("ponytail", new THREE.MeshStandardMaterial()) };
+      t.head.add(t.hair);
+      for (let i = 0; i < 60; i++) swingHair(t, 1 / 60);
+      const rest = t.hair.userData.swing.pivot.quaternion.clone();
+      for (let i = 0; i < 6; i++) { t.head.position.z += 0.03 * (i + 1); t.head.updateMatrixWorld(); swingHair(t, 1 / 60); }
+      const kick = t.hair.userData.swing.pivot.quaternion.angleTo(rest);
+      for (let i = 0; i < 240; i++) swingHair(t, 1 / 60);
+      const settle = t.hair.userData.swing.pivot.quaternion.angleTo(rest);
+      if (!(kick > 0.15 && settle < 0.05)) throw new Error(`ponytail physics: kick ${kick.toFixed(2)}, settle ${settle.toFixed(2)}`);
+      out.ponytail = { kickDeg: +(kick * 57.3).toFixed(1), settleDeg: +(settle * 57.3).toFixed(1) };
+    }
   }
 
   // Face model head turn: picks the axis flip that agrees with the body's
@@ -7650,6 +7802,7 @@ if (params.has("demo")) {
     }
     if (params.has("blaster")) { toggleBlaster(); setInterval(() => { blaster.cool = 0; fireBlaster(); if (params.has("holdflash")) blaster.flashT = FLASH_TIME * 0.9; }, params.has("holdflash") ? 40 : 400); }
     if (params.has("phones")) { look.phones = true; applyLook(); }
+    if (params.has("hair")) { look.hair = params.get("hair"); if (params.has("hc")) look.hairColor = "#" + params.get("hc"); applyLook(); }
     if (params.has("outfit")) { const [t, b, sh] = params.get("outfit").split(","); Object.assign(look, { top: t || "none", bottom: b || "none", shoes: sh || "none", extra: params.get("outfit").split(",")[3] || "none" }); if (params.has("tc")) look.topColor = "#" + params.get("tc"); for (const [q, k] of [["bc", "bottomColor"], ["shc", "shoesColor"], ["xc", "extraColor"]]) if (params.has(q)) look[k] = "#" + params.get(q); applyLook(); }
     if (CHARACTERS[params.get("char")]) { const c = CHARACTERS[params.get("char")]; look.char = params.get("char"); look.skin = c.skin; look.body = c.body; applyLook(); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
