@@ -351,7 +351,7 @@
 <div id="hud">
   <div class="panel">
     <div id="score-box">Pins: 0 / 10</div>
-    <div id="status">Stand back so your whole body is in the camera, then swing at the pins.</div>
+    <div id="status">Stand back so your whole body is in the camera.</div>
     <div id="map-name">Map 1/8: Bowling — press M</div>
     <div id="keys-hint">K avatar &middot; I insert &middot; V multiplayer &middot; Y settings &middot; F facecam &middot; P face paint &middot; E switch face &middot; H hide buttons &middot; M map</div>
     <div id="version-tag">v3.2</div>
@@ -3881,7 +3881,7 @@ function processPose(result, nowMs) {
 
     const legsSeen = vis[L.L_ANKLE] >= VIS_MIN || vis[L.R_ANKLE] >= VIS_MIN;
     const base = legsSeen
-      ? "Tracking your body — swing or kick at the pins!"
+      ? (pins.length ? "Tracking your body — swing or kick at the pins!" : "Tracking your body — press I to add things, M for a map.")
       : streamCam === "face" || streamCam === "close"
         ? "Facecam — tracking your head and shoulders."
         : "Upper body only — step back to get your legs in frame.";
@@ -5550,6 +5550,7 @@ function closeSidePanels() {
 function toggleSidePanel(id) {
   const el = document.getElementById(id);
   const open = !el.classList.contains("open");
+  if (open && id === "settings-panel") syncSettingsUI();   // things it shows can change elsewhere (L, the face panel)
   closeSidePanels();
   document.getElementById("custom-panel").classList.remove("open");
   if (open) el.classList.add("open");
