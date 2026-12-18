@@ -2932,15 +2932,27 @@ function recordPose(result, nowMs) {
     "hold still a few seconds, then move your head and hands a little.";
   if (left > 0) return;
   rec.done = true;
-  const blob = new Blob([JSON.stringify({ v: 1, aspect: (video.videoWidth || 16) / (video.videoHeight || 9), frames: rec.frames })], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "body-playground-tracking.json";
-  document.body.appendChild(a); a.click(); a.remove();
-  console.info(`REC SAVED ${rec.frames.length} frames`);
-  rec.el.style.background = "#2c9c5a";
-  rec.el.textContent = `Done \u2014 saved body-playground-tracking.json (${rec.frames.length} frames) to your Downloads.`;
-  setTimeout(() => rec.el.remove(), 8000);
+  const json = JSON.stringify({ v: 1, aspect: (video.videoWidth || 16) / (video.videoHeight || 9), frames: rec.frames });
+  const nFrames = rec.frames.length;
+  const finish = (msg) => {
+    console.info(`REC SAVED ${nFrames} frames`);
+    rec.el.style.background = "#2c9c5a";
+    rec.el.textContent = msg;
+    setTimeout(() => rec.el.remove(), 15000);
+  };
+  rec.el.textContent = "Saving the recording\u2026";
+  // On this PC the local server saves it into the project; anywhere else
+  // (the GitHub copy) it downloads instead.
+  fetch("/rec", { method: "POST", headers: { "Content-Type": "application/json" }, body: json })
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status))))
+    .then((name) => finish(`Done \u2014 saved ${name} (${nFrames} frames) in the game folder. You can close this.`))
+    .catch(() => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      a.download = "body-playground-tracking.json";
+      document.body.appendChild(a); a.click(); a.remove();
+      finish(`Done \u2014 saved body-playground-tracking.json (${nFrames} frames) to your Downloads.`);
+    });
 }
 
 function processPose(result, nowMs) {
