@@ -3578,6 +3578,7 @@ const FOLLOW_MOVING = 0.8;    // follow for a joint already moving fast (blur im
 const MOVING_SPEED = 1.5;     // m/s of its own filtered motion that counts as "moving"
 const TWIN_NEAR = 0.12;       // m; a target sitting on its mirror twin = likely a copy
 const TWIN_VIS_GAP = 0.15;    // ...while being seen this much worse than the twin
+const ARM_TWINS = new Set([L.L_ELBOW, L.R_ELBOW, L.L_WRIST, L.R_WRIST, L.L_INDEX, L.R_INDEX, L.L_THUMB, L.R_THUMB, L.L_PINKY, L.R_PINKY]);
 const TWIN_IMG_APART = 0.2;   // ...unless they're this far apart in the picture (shoulder widths): touching
 const imgGap = (n, a, b) => Math.hypot(n[a].x - n[b].x, n[a].y - n[b].y);
 const imgShoulderWidth = (n) => (n && n[L.L_SHOULDER] && n[L.R_SHOULDER] ? imgGap(n, L.L_SHOULDER, L.R_SHOULDER) : 0);
@@ -3650,13 +3651,15 @@ function conditionLandmarks(raw, vis, dt, norm) {
       // copy, not a measurement — it carries no information, so hold the limb
       // outright. Self-releasing: real motion of that limb raises its
       // visibility or separates the positions.
-      // Two body parts you're TOUCHING together are close in 3D too, but in
+      // Hands or arms you're TOUCHING together are close in 3D too, but in
       // the picture they're side by side; a copy lands on the same spot.
+      // (Arms only: legs stand apart in the picture nearly all the time, and
+      // letting that excuse them brought back copied/hidden-leg glitches.)
       const twin = MIRROR_JOINT[i];
       if (twin !== undefined && vis[i] < VIS_HIGH &&
           vis[twin] - vis[i] > TWIN_VIS_GAP &&
           raw[i].distanceTo(raw[twin]) < TWIN_NEAR &&
-          !(sw && imgGap(norm, i, twin) > TWIN_IMG_APART * sw)) {
+          !(sw && ARM_TWINS.has(i) && imgGap(norm, i, twin) > TWIN_IMG_APART * sw)) {
         follow = 0;
       }
       if (follow < 1) {
@@ -8203,7 +8206,7 @@ async function runReplay(url) {
   const data = await (await fetch(url)).json();
   replayAspect = data.aspect || 16 / 9;
   const P = (a) => a && a.map((q) => ({ x: q[0], y: q[1], z: q[2], visibility: q[3] }));
-  const keys = { head: L.NOSE, lHand: L.L_WRIST, rHand: L.R_WRIST };
+  const keys = { head: L.NOSE, lHand: L.L_WRIST, rHand: L.R_WRIST, lKnee: L.L_KNEE, rKnee: L.R_KNEE, lAnkle: L.L_ANKLE, rAnkle: L.R_ANKLE };
   const out = {}, raw = {};
   for (const k in keys) { out[k] = []; raw[k] = []; }
   const vis = {};
