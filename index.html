@@ -1604,7 +1604,7 @@ function stopKinematicBodies() {
 
 // The game opens on the empty map; M goes through the others. (Self-test
 // and demo pictures keep starting where they always did.)
-loadMap(params.has("demo") || location.search.includes("selftest") ? savedMap : EMPTY_MAP, false);   // deferred from above: needs setClub()
+loadMap(params.get("map") === "empty" ? EMPTY_MAP : params.has("demo") || location.search.includes("selftest") ? savedMap : EMPTY_MAP, false);   // deferred from above: needs setClub()
 
 // ---------------------------------------------------------------------------
 // Avatar customization — hats, skin/body color, opacity (toggle with K)
@@ -2131,8 +2131,20 @@ function dressClothes(target, l) {
       }
       const flare = l.bottom === "skirt" ? mats.bottom : l.top === "dress" ? mats.top : null;
       if (flare) {
-        const sk = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.016, r + 0.1, 0.2, 28, 1, true), flare);
-        sk.position.y = 0.21; sk.castShadow = true; g.add(sk);
+        // One smooth curve that comes out of the body where the hips round
+        // off (it starts hidden inside it, so there's no lip), then flares and
+        // hangs: a dress to the knee, a skirt a bit shorter. +y runs down.
+        const dress = l.top === "dress" && l.bottom !== "skirt";
+        const len = dress ? 0.34 : 0.24, flareW = dress ? 0.07 : 0.06;
+        const prof = [];
+        for (let i = 0; i <= 12; i++) {
+          const t = i / 12, y = 0.06 + t * len;
+          const rr = r * 0.9 + (r + 0.012 - r * 0.9) * Math.min(1, t * 4) + flareW * Math.pow(Math.max(0, t - 0.15) / 0.85, 1.4);
+          prof.push(new THREE.Vector2(rr, y));
+        }
+        const sk = new THREE.Mesh(new THREE.LatheGeometry(prof, 36), flare);
+        sk.material.side = THREE.DoubleSide;
+        sk.castShadow = true; g.add(sk);
       }
     }
     if (/Forearm/.test(name)) {
