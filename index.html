@@ -1091,6 +1091,7 @@ function updateScore() {
 // Maps (cycle with M / Shift+M)
 // ---------------------------------------------------------------------------
 const MAP_KEY = "bodyPlaygroundMap";
+var scriptReady = false;
 const GOLF_BALL_R = 0.045;
 const GOLF_HOLE_R = 0.17;
 const golf = { ball: null, holed: false, strokes: 0, moving: false, hole: new THREE.Vector3() };
@@ -1311,7 +1312,10 @@ function loadMap(index, announce = true) {
   map.build();
   [...pins, ...props].forEach((e, i) => { e.base = i; });
   mapBaseCount = pins.length + props.length;
-  if (map.layout) applyLayout(map.layout);
+  if (map.layout) {
+    if (scriptReady) applyLayout(map.layout);
+    else { const layout = map.layout; queueMicrotask(() => { if (MAPS[currentMap] === map) { applyLayout(layout); updateScore(); } }); }
+  }
   updateScore();
   if (myMapsReady) syncMyMapUI();
 
@@ -6613,6 +6617,8 @@ async function selftestV24() {
   syncVoiceUI();
   return out;
 }
+
+scriptReady = true;   // everything above has run: saved maps can place their items now
 
 if (location.search.includes("selftest")) {
   setTimeout(async () => {
