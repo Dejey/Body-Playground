@@ -401,6 +401,10 @@
   <div class="cp-hats cp-clothes" id="cp-shoes"></div>
   <div class="cp-swatches" id="cp-shoes-colors"></div>
 
+  <div class="cp-label">Extras</div>
+  <div class="cp-hats cp-clothes" id="cp-extras"></div>
+  <div class="cp-swatches" id="cp-extra-colors"></div>
+
   <div class="cp-label">Skin</div>
   <div class="cp-swatches" id="cp-skins"></div>
 
@@ -1563,7 +1567,8 @@ const HEAD_R = 0.13;
 const LOOK_KEY = "bodyPlaygroundLook";
 
 const DEFAULT_LOOK = { char: "billy", hat: "none", hatColor: "#e23b3b", skin: "#8fb0ff", body: "#4f7cff", opacity: 100, phones: false, phonesColor: "#ff3b7a",
-  top: "none", topColor: "#ff5a5a", bottom: "none", bottomColor: "#2f4a7a", shoes: "none", shoesColor: "#f5f7ff" };
+  top: "none", topColor: "#ff5a5a", bottom: "none", bottomColor: "#2f4a7a", shoes: "none", shoesColor: "#f5f7ff",
+  extra: "none", extraColor: "#ff5a5a" };
 const look = { ...DEFAULT_LOOK };
 
 // ---------------------------------------------------------------------------
@@ -1696,61 +1701,123 @@ function dressCharacter(target, kind) {
 // Clothes: a cloth layer just over the body tubes they cover (so they bend
 // with you), plus a hood on the hoodie and a belt with trousers.
 // ---------------------------------------------------------------------------
-const TOP_KINDS = [["none", "None"], ["tee", "T-shirt"], ["long", "Long sleeve"], ["tank", "Tank top"], ["hoodie", "Hoodie"]];
-const BOTTOM_KINDS = [["none", "None"], ["shorts", "Shorts"], ["pants", "Pants"]];
-const SHOE_KINDS = [["none", "None"], ["sneakers", "Sneakers"], ["boots", "Boots"]];
+const TOP_KINDS = [["none", "None"], ["tee", "T-shirt"], ["long", "Long sleeve"], ["tank", "Tank top"], ["crop", "Crop top"],
+  ["hoodie", "Hoodie"], ["sweater", "Sweater"], ["jacket", "Jacket"], ["suit", "Suit"], ["tuxedo", "Tuxedo"], ["dress", "Dress"]];
+const BOTTOM_KINDS = [["none", "None"], ["shorts", "Shorts"], ["pants", "Pants"], ["skirt", "Skirt"], ["overalls", "Overalls"]];
+const SHOE_KINDS = [["none", "None"], ["sneakers", "Sneakers"], ["boots", "Boots"], ["socks", "Socks"], ["fancy", "Dress shoes"]];
+const EXTRA_KINDS = [["none", "None"], ["scarf", "Scarf"], ["gloves", "Gloves"], ["necklace", "Necklace"]];
 const CLOTH_COLORS = ["#ff5a5a", "#f5f7ff", "#1c2030", "#2f4a7a", "#39d98a", "#ffb84f", "#b06bff", "#8a5a2b"];
+// What each piece covers: [tube, from, to] as a share of the tube's length
+// (torso: shoulders 0 -> hips 1; limbs: the end nearer the body is 0).
+const ARMS = [["lUpperArm"], ["rUpperArm"], ["lForearm"], ["rForearm"]];
+const LEGS = [["lThigh"], ["rThigh"], ["lShin"], ["rShin"]];
 const CLOTH_COVER = {
-  tee: ["torso", "lUpperArm", "rUpperArm"],
-  long: ["torso", "lUpperArm", "rUpperArm", "lForearm", "rForearm"],
-  tank: ["torso"],
-  hoodie: ["torso", "lUpperArm", "rUpperArm", "lForearm", "rForearm"],
-  shorts: ["lThigh", "rThigh"],
-  pants: ["lThigh", "rThigh", "lShin", "rShin"],
-  sneakers: ["lFoot", "rFoot"],
-  boots: ["lFoot", "rFoot", "lShin", "rShin"],
+  tee: [["torso"], ["lUpperArm", 0, 0.7], ["rUpperArm", 0, 0.7]],
+  long: [["torso"], ...ARMS], tank: [["torso"]], crop: [["torso", 0, 0.55], ["lUpperArm", 0, 0.55], ["rUpperArm", 0, 0.55]],
+  hoodie: [["torso"], ...ARMS], sweater: [["torso"], ...ARMS], jacket: [["torso"], ...ARMS],
+  suit: [["torso"], ...ARMS], tuxedo: [["torso"], ...ARMS], dress: [["torso"]],
+  shorts: [["lThigh", 0, 0.75], ["rThigh", 0, 0.75]], pants: LEGS, skirt: [],
+  overalls: [["torso", 0.35, 1], ...LEGS],
+  sneakers: [["lFoot"], ["rFoot"]], fancy: [["lFoot"], ["rFoot"]],
+  boots: [["lFoot"], ["rFoot"], ["lShin", 0.45, 1], ["rShin", 0.45, 1]],
+  socks: [["lFoot"], ["rFoot"], ["lShin", 0.6, 1], ["rShin", 0.6, 1]],
+  gloves: [["lForearm", 0.82, 1], ["rForearm", 0.82, 1]],
 };
+// Later layers sit a little further out, so pants go over a shirt and
+// boots over pants.
+const CLOTH_LAYER = { top: 0.008, bottom: 0.012, shoes: 0.016, extra: 0.02 };
 const kindOk = (list, v) => list.some(([k]) => k === v);
 function dressClothes(target, l) {
   const mats = target.clothMats || (target.clothMats = {
-    top: new THREE.MeshStandardMaterial({ roughness: 0.85 }),
-    bottom: new THREE.MeshStandardMaterial({ roughness: 0.8 }),
+    top: new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide }),
+    bottom: new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide }),
     shoes: new THREE.MeshStandardMaterial({ roughness: 0.6 }),
+    extra: new THREE.MeshStandardMaterial({ roughness: 0.7 }),
     belt: new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.6 }),
-    sole: new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 0.7 }),
+    white: new THREE.MeshStandardMaterial({ color: 0xf7f7f2, roughness: 0.7 }),
+    black: new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.5 }),
+    red: new THREE.MeshStandardMaterial({ color: 0xb3202a, roughness: 0.5 }),
+    gold: new THREE.MeshStandardMaterial({ color: 0xe0b341, metalness: 0.85, roughness: 0.3 }),
   });
-  mats.top.color.set(l.topColor); mats.bottom.color.set(l.bottomColor); mats.shoes.color.set(l.shoesColor);
-  // Which layer covers each tube; boots win over pants on the shins.
-  const layer = {};
-  for (const [slot, kind] of [["top", l.top], ["bottom", l.bottom], ["shoes", l.shoes]]) {
-    for (const name of CLOTH_COVER[kind] || []) if (!layer[name] || slot === "shoes") layer[name] = slot;
+  mats.top.color.set(l.topColor); mats.bottom.color.set(l.bottomColor); mats.shoes.color.set(l.shoesColor); mats.extra.color.set(l.extraColor);
+  mats.shoes.roughness = l.shoes === "fancy" ? 0.2 : 0.6;
+  const pieces = {};   // tube name -> [[slot, from, to]]
+  for (const [slot, kind] of [["top", l.top], ["bottom", l.bottom], ["shoes", l.shoes], ["extra", l.extra]]) {
+    for (const [name, from = 0, to = 1] of CLOTH_COVER[kind] || []) (pieces[name] || (pieces[name] = [])).push([slot, from, to]);
   }
+  const ring = (g, r, tube, y, mat) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 32), mat);
+    m.rotation.x = Math.PI / 2; m.position.y = y; m.castShadow = true; g.add(m); return m;
+  };
   for (const sg of target.segs) {
     const mesh = sg.mesh, ud = mesh.userData;
     if (ud.cloth) { mesh.remove(ud.cloth); disposeTree(ud.cloth); ud.cloth = null; }
-    const slot = layer[sg.seg.name] || (sg.seg.kind === "torso" ? layer.torso : null);
-    if (!slot) continue;
     const g = new THREE.Group();
-    const r = sg.seg.thickness / 2;
-    const extra = slot === "shoes" ? 0.014 : 0.008;
-    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(r + extra, 0.3, 4, 12), mats[slot]);
-    sleeve.castShadow = true;
-    g.add(sleeve);
-    if (sg.seg.kind === "torso" && l.bottom !== "none") {
-      const belt = new THREE.Mesh(new THREE.TorusGeometry(r + 0.012, 0.011, 8, 32), mats.belt);
-      belt.rotation.x = Math.PI / 2; belt.position.y = 0.15; g.add(belt);
+    const r = sg.seg.thickness / 2, name = sg.seg.name, torso = sg.seg.kind === "torso";
+    for (const [slot, from, to] of pieces[name] || []) {
+      const len = 0.3 * (to - from);
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(r + CLOTH_LAYER[slot], Math.max(len, 0.001), 4, 14), mats[slot]);
+      m.position.y = -0.15 + 0.3 * (from + to) / 2;
+      m.castShadow = true;
+      g.add(m);
     }
-    mesh.add(g);
-    ud.cloth = g;
+    // Details riding on the tubes.
+    if (torso) {
+      if (["pants", "shorts", "skirt"].includes(l.bottom)) ring(g, r + 0.014, 0.011, 0.15, mats.belt);
+      if (l.top === "sweater") ring(g, r + 0.012, 0.016, 0.16, mats.top);
+      // A flared skirt (or the bottom of a dress) from the hips.
+      const flare = l.bottom === "skirt" ? mats.bottom : l.top === "dress" ? mats.top : null;
+      if (flare) {
+        const sk = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.016, r + 0.1, 0.2, 28, 1, true), flare);
+        sk.position.y = 0.21; sk.castShadow = true; g.add(sk);
+      }
+    }
+    if (/Forearm/.test(name)) {
+      if (l.top === "tuxedo") ring(g, r + 0.012, 0.012, 0.13, mats.white);   // shirt cuffs
+      if (l.top === "sweater") ring(g, r + 0.011, 0.013, 0.14, mats.top);
+    }
+    if (g.children.length) { mesh.add(g); ud.cloth = g; }
   }
-  // A hood hangs at the back of the head.
-  if (target.hood) { target.head.remove(target.hood); disposeTree(target.hood); target.hood = null; }
+  // Pieces on the head: a hood, and the shirt front, tie or bow tie under
+  // the chin (they turn with your head, like a collar would).
+  if (target.neckwear) { target.head.remove(target.neckwear); disposeTree(target.neckwear); }
+  const nw = target.neckwear = new THREE.Group();
+  target.head.add(nw);
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; nw.add(m); return m; };
   if (l.top === "hoodie") {
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.148, 24, 14, Math.PI * 1.08, Math.PI * 0.84, 0.3, Math.PI * 0.6), mats.top);
-    hood.material.side = THREE.DoubleSide;
-    hood.position.set(0, -0.015, -0.012);
-    target.hood = hood;
-    target.head.add(hood);
+    add(new THREE.SphereGeometry(0.148, 24, 14, Math.PI * 1.08, Math.PI * 0.84, 0.3, Math.PI * 0.6), mats.top, 0, -0.015, -0.012);
+  }
+  if (l.top === "suit" || l.top === "tuxedo") {
+    const bib = add(new THREE.CircleGeometry(0.05, 3), mats.white, 0, -0.17, 0.118);
+    bib.rotation.z = -Math.PI / 2;   // a point down: the shirt between the lapels
+    bib.scale.set(1.25, 0.9, 1);
+  }
+  if (l.top === "tuxedo") {
+    for (const side of [-1, 1]) add(new THREE.ConeGeometry(0.026, 0.05, 4), mats.black, side * 0.027, -0.163, 0.13).rotation.z = side * Math.PI / 2;
+    add(new THREE.SphereGeometry(0.013, 10, 8), mats.black, 0, -0.163, 0.13);
+  }
+  if (l.top === "suit") {
+    add(new THREE.BoxGeometry(0.02, 0.018, 0.012), mats.red, 0, -0.158, 0.128);
+    add(new THREE.BoxGeometry(0.026, 0.11, 0.008), mats.red, 0, -0.22, 0.12);
+  }
+  // Round the neck: a collar, a scarf, a necklace hanging onto the chest.
+  const neckRing = (r, tube, y, z, tilt, mat) => { const m = add(new THREE.TorusGeometry(r, tube, 10, 32), mat, 0, y, z); m.rotation.x = Math.PI / 2 - tilt; return m; };
+  if (["jacket", "suit", "tuxedo"].includes(l.top)) neckRing(0.088, 0.02, -0.15, -0.01, 0.25, mats.top);
+  if (l.extra === "scarf") neckRing(0.085, 0.036, -0.165, -0.01, 0.1, mats.extra);
+  if (l.extra === "necklace") neckRing(0.105, 0.006, -0.2, 0.025, 0.55, mats.gold);
+  if (l.extra === "scarf") {
+    const tail = add(new THREE.BoxGeometry(0.04, 0.12, 0.014), mats.extra, 0.05, -0.24, 0.1);
+    tail.rotation.z = 0.15;
+  }
+  // Gloves on the hands.
+  for (const h of target.hands || []) {
+    const ud = h.mesh.userData;
+    if (ud.glove) { h.mesh.remove(ud.glove); ud.glove.geometry.dispose(); ud.glove = null; }
+    if (l.extra === "gloves") {
+      ud.glove = new THREE.Mesh(new THREE.SphereGeometry(HAND_R + 0.007, 16, 12), mats.extra);
+      ud.glove.castShadow = true;
+      h.mesh.add(ud.glove);
+    }
   }
 }
 
@@ -1891,7 +1958,7 @@ function rebuildHat() {
   headMesh.add(hatGroup);
 }
 
-const myDress = { head: headMesh, segs: limbs, bodyMat: avatarMat, skinMat: jointMat, charHead: null };
+const myDress = { head: headMesh, segs: limbs, hands, bodyMat: avatarMat, skinMat: jointMat, charHead: null };
 function applyLook() {
   dressCharacter(myDress, look.char);
   dressClothes(myDress, look);
@@ -1923,7 +1990,8 @@ function loadLook() {
     if (!kindOk(TOP_KINDS, look.top)) look.top = "none";
     if (!kindOk(BOTTOM_KINDS, look.bottom)) look.bottom = "none";
     if (!kindOk(SHOE_KINDS, look.shoes)) look.shoes = "none";
-    for (const k of ["topColor", "bottomColor", "shoesColor"]) if (!/^#[0-9a-f]{6}$/i.test(look[k])) look[k] = DEFAULT_LOOK[k];
+    if (!kindOk(EXTRA_KINDS, look.extra)) look.extra = "none";
+    for (const k of ["topColor", "bottomColor", "shoesColor", "extraColor"]) if (!/^#[0-9a-f]{6}$/i.test(look[k])) look[k] = DEFAULT_LOOK[k];
     if (!/^#[0-9a-f]{6}$/i.test(look.phonesColor)) look.phonesColor = DEFAULT_LOOK.phonesColor;
   } catch (e) { /* ignore malformed */ }
 }
@@ -1938,11 +2006,13 @@ const swatchGroups = [
   { el: document.getElementById("cp-top-colors"), colors: CLOTH_COLORS, key: "topColor" },
   { el: document.getElementById("cp-bottom-colors"), colors: CLOTH_COLORS, key: "bottomColor" },
   { el: document.getElementById("cp-shoes-colors"), colors: CLOTH_COLORS, key: "shoesColor" },
+  { el: document.getElementById("cp-extra-colors"), colors: CLOTH_COLORS, key: "extraColor" },
 ];
 const clothRows = [
   { el: document.getElementById("cp-tops"), kinds: TOP_KINDS, key: "top" },
   { el: document.getElementById("cp-bottoms"), kinds: BOTTOM_KINDS, key: "bottom" },
   { el: document.getElementById("cp-shoes"), kinds: SHOE_KINDS, key: "shoes" },
+  { el: document.getElementById("cp-extras"), kinds: EXTRA_KINDS, key: "extra" },
 ];
 for (const row of clothRows) {
   for (const [kind, label] of row.kinds) {
@@ -1950,7 +2020,17 @@ for (const row of clothRows) {
     b.className = "cp-hat";
     b.dataset.kind = kind;
     b.textContent = label;
-    b.addEventListener("click", () => { look[row.key] = kind; applyLook(); });
+    b.addEventListener("click", () => {
+      look[row.key] = kind;
+      // A tuxedo comes black, with black trousers and shiny shoes if you
+      // have none on (recolour any of it after).
+      if (kind === "tuxedo") {
+        look.topColor = "#1c2030";
+        if (look.bottom === "none") { look.bottom = "pants"; look.bottomColor = "#1c2030"; }
+        if (look.shoes === "none") { look.shoes = "fancy"; look.shoesColor = "#1c2030"; }
+      }
+      applyLook();
+    });
     row.el.appendChild(b);
   }
 }
@@ -5945,7 +6025,7 @@ function acceptCall(call, initiated = false) {
 
 function lookForNet() {
   return { char: look.char, hat: look.hat, hatColor: look.hatColor, skin: look.skin, body: look.body, phones: !!look.phones, phonesColor: look.phonesColor,
-    top: look.top, topColor: look.topColor, bottom: look.bottom, bottomColor: look.bottomColor, shoes: look.shoes, shoesColor: look.shoesColor };
+    top: look.top, topColor: look.topColor, bottom: look.bottom, bottomColor: look.bottomColor, shoes: look.shoes, shoesColor: look.shoesColor, extra: look.extra, extraColor: look.extraColor };
 }
 
 function sanitizeLook(l) {
@@ -5964,6 +6044,8 @@ function sanitizeLook(l) {
     topColor: hex(l && l.topColor, DEFAULT_LOOK.topColor),
     bottomColor: hex(l && l.bottomColor, DEFAULT_LOOK.bottomColor),
     shoesColor: hex(l && l.shoesColor, DEFAULT_LOOK.shoesColor),
+    extra: kindOk(EXTRA_KINDS, l && l.extra) ? l.extra : "none",
+    extraColor: hex(l && l.extraColor, DEFAULT_LOOK.extraColor),
   };
 }
 
@@ -7083,15 +7165,24 @@ async function selftestV24() {
     T.step(2, 0);
     if (clothOn() !== "lFoot,lShin,lThigh,lUpperArm,rFoot,rShin,rThigh,rUpperArm,torso") throw new Error(`wrong clothes: ${clothOn()}`);
     const shin = limbs.find((l) => l.seg.name === "lShin");
-    if (shin.mesh.userData.cloth.children[0].material !== myDress.clothMats.shoes) throw new Error("boots should cover the shins");
+    if (!shin.mesh.userData.cloth.children.some((m) => m.material === myDress.clothMats.shoes)) throw new Error("boots should cover the shins");
     document.querySelector('#cp-tops [data-kind="hoodie"]').click();
-    if (!myDress.hood || myDress.hood.parent !== headMesh) throw new Error("hoodie has no hood");
+    if (myDress.neckwear.children.length !== 1) throw new Error("hoodie has no hood");
+    document.querySelector('#cp-bottoms [data-kind="none"]').click();
+    document.querySelector('#cp-shoes [data-kind="none"]').click();
+    document.querySelector('#cp-tops [data-kind="tuxedo"]').click();
+    if (look.topColor !== "#1c2030" || look.bottom !== "pants" || look.shoes !== "fancy" || myDress.neckwear.children.length < 3) throw new Error("tuxedo isn't a tuxedo");
+    document.querySelector('#cp-extras [data-kind="gloves"]').click();
+    if (!hands.every((h) => h.mesh.userData.glove)) throw new Error("no gloves");
+    for (const [rowKey, kinds] of [["top", TOP_KINDS], ["bottom", BOTTOM_KINDS], ["shoes", SHOE_KINDS], ["extra", EXTRA_KINDS]]) {
+      for (const [k] of kinds) { look[rowKey] = k; applyLook(); }
+    }
     document.querySelector('#cp-top-colors [data-color]').click();
     if (myDress.clothMats.top.color.getHexString() !== CLOTH_COLORS[0].slice(1)) throw new Error("top colour didn't apply");
     const bad = sanitizeLook({ top: "cape", bottom: "__proto__", shoes: "boots", topColor: "red" });
     if (bad.top !== "none" || bad.bottom !== "none" || bad.shoes !== "boots" || bad.topColor !== DEFAULT_LOOK.topColor) throw new Error("friend's clothes not checked");
     for (const row of clothRows) row.el.querySelector('[data-kind="none"]').click();
-    if (clothOn() || myDress.hood) throw new Error("clothes didn't come off");
+    if (clothOn() || myDress.neckwear.children.length || hands.some((h) => h.mesh.userData.glove)) throw new Error("clothes didn't come off");
     out.clothes = true;
   }
 
@@ -7559,7 +7650,7 @@ if (params.has("demo")) {
     }
     if (params.has("blaster")) { toggleBlaster(); setInterval(() => { blaster.cool = 0; fireBlaster(); if (params.has("holdflash")) blaster.flashT = FLASH_TIME * 0.9; }, params.has("holdflash") ? 40 : 400); }
     if (params.has("phones")) { look.phones = true; applyLook(); }
-    if (params.has("outfit")) { const [t, b, sh] = params.get("outfit").split(","); Object.assign(look, { top: t || "none", bottom: b || "none", shoes: sh || "none" }); if (params.has("tc")) look.topColor = "#" + params.get("tc"); applyLook(); }
+    if (params.has("outfit")) { const [t, b, sh] = params.get("outfit").split(","); Object.assign(look, { top: t || "none", bottom: b || "none", shoes: sh || "none", extra: params.get("outfit").split(",")[3] || "none" }); if (params.has("tc")) look.topColor = "#" + params.get("tc"); for (const [q, k] of [["bc", "bottomColor"], ["shc", "shoesColor"], ["xc", "extraColor"]]) if (params.has(q)) look[k] = "#" + params.get(q); applyLook(); }
     if (CHARACTERS[params.get("char")]) { const c = CHARACTERS[params.get("char")]; look.char = params.get("char"); look.skin = c.skin; look.body = c.body; applyLook(); }
     if (params.has("couch")) { couch.kind = params.get("couch") || "sofa"; placeCouch(); for (const p of pins) p.mesh.visible = false; }
     if (DEMO_EXPR) setInterval(() => { auto.expr = { ...Object.fromEntries(EXPR_KEYS.map((k) => [k, 0])), ...DEMO_EXPR }; auto.exprAt = performance.now(); }, 100);
