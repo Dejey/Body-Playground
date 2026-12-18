@@ -2683,6 +2683,20 @@ function updateClub(lm, shoulderMid, dt, updateVel) {
   applyKinematicVelocity(club, _clubHead, dt, updateVel, MAX_HAND_SPEED);
 }
 
+// The hand ball sits in your palm, not on your wrist bone: you touch and
+// hit things with your hand, ~5 cm past the wrist toward the knuckles.
+const PALM_REACH = 0.55;   // share of the way from the wrist to the knuckles
+const _palm = [new THREE.Vector3(), new THREE.Vector3()];
+function palmPoint(lm, wristIdx) {
+  const left = wristIdx === L.L_WRIST;
+  const w = lm[wristIdx], ix = lm[left ? L.L_INDEX : L.R_INDEX], pk = lm[left ? L.L_PINKY : L.R_PINKY];
+  const out = _palm[left ? 0 : 1].copy(w);
+  if (!ix || !pk) return out;
+  const kx = (ix.x + pk.x) / 2 - w.x, ky = (ix.y + pk.y) / 2 - w.y, kz = (ix.z + pk.z) / 2 - w.z;
+  const len = Math.hypot(kx, ky, kz);
+  if (!(len > 0.02 && len < 0.2)) return out;   // knuckles missing or wild: stay on the wrist
+  return out.set(w.x + kx * PALM_REACH, w.y + ky * PALM_REACH, w.z + kz * PALM_REACH);
+}
 function updateAvatarFromLandmarks(lm, dt, updateVel) {
   const shoulderMid = new THREE.Vector3().addVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).multiplyScalar(0.5);
   const hipMid = new THREE.Vector3().addVectors(lm[L.L_HIP], lm[L.R_HIP]).multiplyScalar(0.5);
@@ -2696,7 +2710,7 @@ function updateAvatarFromLandmarks(lm, dt, updateVel) {
   }
 
   for (const hand of hands) {
-    const p = lm[hand.idx];
+    const p = palmPoint(lm, hand.idx);
     hand.mesh.position.copy(p);
     hand.body.position.set(p.x, p.y, p.z);
     applyKinematicVelocity(hand, p, dt, updateVel, MAX_HAND_SPEED);
@@ -3560,6 +3574,9 @@ const FOLLOW_MOVING = 0.8;    // follow for a joint already moving fast (blur im
 const MOVING_SPEED = 1.5;     // m/s of its own filtered motion that counts as "moving"
 const TWIN_NEAR = 0.12;       // m; a target sitting on its mirror twin = likely a copy
 const TWIN_VIS_GAP = 0.15;    // ...while being seen this much worse than the twin
+const TWIN_IMG_APART = 0.2;   // ...unless they're this far apart in the picture (shoulder widths): touching
+const imgGap = (n, a, b) => Math.hypot(n[a].x - n[b].x, n[a].y - n[b].y);
+const imgShoulderWidth = (n) => (n && n[L.L_SHOULDER] && n[L.R_SHOULDER] ? imgGap(n, L.L_SHOULDER, L.R_SHOULDER) : 0);
 const BONE_ADAPT = 0.05;
 
 let accepted = null;
@@ -3602,7 +3619,8 @@ function unswapArms(raw, vis) {
   armSwapFixes++;
 }
 
-function conditionLandmarks(raw, vis, dt) {
+function conditionLandmarks(raw, vis, dt, norm) {
+  const sw = imgShoulderWidth(norm);
   if (accepted) unswapArms(raw, vis);
   despikeJoints(raw, dt);
   if (accepted) {
@@ -3628,10 +3646,13 @@ function conditionLandmarks(raw, vis, dt) {
       // copy, not a measurement — it carries no information, so hold the limb
       // outright. Self-releasing: real motion of that limb raises its
       // visibility or separates the positions.
+      // Two body parts you're TOUCHING together are close in 3D too, but in
+      // the picture they're side by side; a copy lands on the same spot.
       const twin = MIRROR_JOINT[i];
       if (twin !== undefined && vis[i] < VIS_HIGH &&
           vis[twin] - vis[i] > TWIN_VIS_GAP &&
-          raw[i].distanceTo(raw[twin]) < TWIN_NEAR) {
+          raw[i].distanceTo(raw[twin]) < TWIN_NEAR &&
+          !(sw && imgGap(norm, i, twin) > TWIN_IMG_APART * sw)) {
         follow = 0;
       }
       if (follow < 1) {
@@ -3815,7 +3836,7 @@ function processPose(result, nowMs) {
     updateJump(norm, world, aspect);
     updateWalk(norm, world, aspect);
     const local = landmarksToLocalSpace(world, vis, poseDt, norm);
-    conditionLandmarks(local, vis, poseDt);
+    conditionLandmarks(local, vis, poseDt, norm);
     // Rigid body-wide shift, applied after smoothing so every joint moves by
     // exactly the same amount and nothing stretches. Safe to mutate: `smoothed`
     // is an output buffer the filters rewrite from their own state each frame.
@@ -6720,7 +6741,7 @@ function poseRig(rig, lm) {
     if (s.seg.kind === "torso") { placeCapsuleMesh(s.mesh, _rSh, _rHip); placeTorsoMesh(s.mesh, s.seg, _rSh, _rHip); aimTorsoFront(s.mesh, lm, _rSh, _rHip); }
     else placeCapsuleMesh(s.mesh, lm[s.seg.a], lm[s.seg.b]);
   }
-  for (const h of rig.hands) h.mesh.position.copy(lm[h.idx]);
+  for (const h of rig.hands) h.mesh.position.copy(palmPoint(lm, h.idx));
   rig.head.position.copy(lm[L.NOSE]);
   _face.subVectors(lm[L.L_SHOULDER], lm[L.R_SHOULDER]).setY(0);
   if (_face.lengthSq() > 1e-6) {
@@ -7059,7 +7080,7 @@ window.__test = (() => {
       const { world, vis } = synth(armSwing);
       if (mutate) mutate(world, i, vis);
       const local = landmarksToLocalSpace(world, vis, dt, project(world));
-      conditionLandmarks(local, vis, dt);
+      conditionLandmarks(local, vis, dt, project(world));
       updateAvatarFromLandmarks(smoothed, dt, true);
       world_step(dt);
     }
@@ -7311,6 +7332,23 @@ async function selftestV24() {
   armShow[0] = armShow[1] = 1;
   out.closeUp = { headTurnDeg: +Math.abs(headTurned.yaw).toFixed(1), nodDeg: +(headNodded.pitch - headRest.pitch).toFixed(1),
                   torsoTiltDeg: +maxTilt.toFixed(1), armsHangM: +hang.toFixed(2) };
+
+  // Hands touching in front of your chest, one seen worse than the other:
+  // both must get there (the copy rule used to freeze the worse one).
+  const touchHands = (w, _, vis) => {
+    for (const [side, sx] of [["L", 1], ["R", -1]]) {
+      const e = L[side + "_ELBOW"], wr = L[side + "_WRIST"];
+      w[e].x = 0.2 * sx; w[e].y = -0.2; w[e].z = 0.1;
+      w[wr].x = 0.045 * sx; w[wr].y = -0.3; w[wr].z = 0.25;
+      for (const k of ["INDEX", "THUMB", "PINKY"]) { const a = L[side + "_" + k]; w[a].x = w[wr].x; w[a].y = w[wr].y - 0.06; w[a].z = w[wr].z + 0.02; }
+    }
+    vis[L.R_WRIST] = 0.55; vis[L.R_INDEX] = 0.5; vis[L.R_PINKY] = 0.5; vis[L.R_THUMB] = 0.5;
+  };
+  T.reset(); T.step(30, 0);
+  T.step(45, 0, touchHands);
+  const handsGap = smoothed[L.L_WRIST].distanceTo(smoothed[L.R_WRIST]);
+  if (handsGap > 0.14) throw new Error(`touching hands didn't meet: ${handsGap.toFixed(2)} m apart`);
+  out.touchHandsGapM = +handsGap.toFixed(3);
 
   // Crossed arms: right wrist in front on the left, left wrist behind on the
   // right. The model swaps the arm labels for 5 frames and can barely see the
@@ -8154,6 +8192,7 @@ async function runReplay(url) {
   const vis = {};
   for (const k in keys) vis[k] = [];
   haveTracking = false;
+  const palms = [[], []];
   for (const f of data.frames) {
     const result = { worldLandmarks: [P(f.w)], landmarks: f.n ? [P(f.n)] : [] };
     recordPose(result, 1000 + f.t);   // ?replay=…&rec also exercises the recorder
@@ -8165,6 +8204,7 @@ async function runReplay(url) {
       const nv = (j) => nn[j] ? `${Math.round(nn[j][0] * 100)},${Math.round(nn[j][1] * 100)}` : "-,-";
       console.info(`DUMP ${f.t}|${q(smoothed[L.NOSE])}|${q(headMesh.position)}|${q(smoothed[L.L_WRIST])}|${q(smoothed[L.R_WRIST])}|${q(smoothed[L.L_SHOULDER])}|${f.w[15][3]},${f.w[16][3]}|${nv(15)}|${nv(16)}`);
     }
+    palms[0].push(hands[0].mesh.position.clone()); palms[1].push(hands[1].mesh.position.clone());
     for (const k in keys) {
       out[k].push(smoothed[keys[k]].clone());
       const q = f.w[keys[k]];
@@ -8192,6 +8232,7 @@ async function runReplay(url) {
     const still = out[k].filter((q, i) => i && q.distanceTo(out[k][i - 1]) < 0.0001).length / Math.max(1, out[k].length - 1);
     rep[k] = { rawJitterMm: +jit(raw[k]).toFixed(1), shownJitterMm: +jit(out[k]).toFixed(1), stillPct: Math.round(still * 100), lagFrames: lagOf(out[k], raw[k]), avgVis: +v.toFixed(2) };
   }
+  rep.palmJitterMm = palms.map((a) => +jit(a).toFixed(1));   // the hand balls as drawn
   console.info("REPLAY " + JSON.stringify(rep));
 }
 
