@@ -48,13 +48,13 @@
   #stop-btn, #jump-btn { font-size: 12px; padding: 8px 14px; }
   #jump-btn.on { background: #39d98a; color: #0c2418; }
   #walk-btn.pinching { background: #39d98a; color: #0c2418; }
-  #insert-btn, #voice-btn, #stream-btn, #face-btn, #fp-btn, #edit-btn, #hide-btn, #paint-btn {
+  #insert-btn, #voice-btn, #settings-btn, #stream-btn, #face-btn, #fp-btn, #edit-btn, #hide-btn, #paint-btn {
     pointer-events: auto; cursor: pointer;
     background: #3a4362; color: white; border: none; border-radius: 8px;
     padding: 10px 16px; font-size: 14px; font-weight: 600;
     box-shadow: 0 2px 10px rgba(0,0,0,.35);
   }
-  #insert-btn:hover, #voice-btn:hover, #stream-btn:hover, #face-btn:hover, #fp-btn:hover, #edit-btn:hover, #hide-btn:hover, #paint-btn:hover { background: #4b5680; }
+  #insert-btn:hover, #voice-btn:hover, #settings-btn:hover, #stream-btn:hover, #face-btn:hover, #fp-btn:hover, #edit-btn:hover, #hide-btn:hover, #paint-btn:hover { background: #4b5680; }
   #face-btn.on, #fp-btn.on, #edit-btn.on { background: #39d98a; color: #0c2418; }
   #edit-bar {
     position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 20; display: none;
@@ -353,7 +353,7 @@
     <div id="score-box">Pins: 0 / 10</div>
     <div id="status">Stand back so your whole body is in the camera, then swing at the pins.</div>
     <div id="map-name">Map 1/8: Bowling — press M</div>
-    <div id="keys-hint">K avatar &middot; I insert &middot; V multiplayer &middot; F facecam &middot; P face paint &middot; E switch face &middot; H hide buttons &middot; M map</div>
+    <div id="keys-hint">K avatar &middot; I insert &middot; V multiplayer &middot; Y settings &middot; F facecam &middot; P face paint &middot; E switch face &middot; H hide buttons &middot; M map</div>
     <div id="version-tag">v3.2</div>
   </div>
   <div class="panel" style="display:flex; flex-direction:column; gap:8px;">
@@ -362,6 +362,7 @@
     <button id="avatar-btn">Avatar (K)</button>
     <button id="insert-btn">Insert (I)</button>
     <button id="voice-btn">Multiplayer (V)</button>
+    <button id="settings-btn">Settings (Y)</button>
     <button id="stream-btn">Stream</button>
     <button id="face-btn">Facecam (F)</button>
     <button id="fp-btn" title="Pinch your fingers to look around">First person (G)</button>
@@ -460,6 +461,24 @@
   <div class="cp-hint">Saves everything as it is now &mdash; moved, deleted and dropped-in things &mdash; as a map you can switch to with M.</div>
   <button class="sp-btn" id="ins-undo">Undo last (Ctrl+Z)</button>
   <div class="cp-hint">Click the floor to drop more of the last thing you picked. Keys 1&ndash;8 drop items with this panel closed.</div>
+</div>
+
+<div id="settings-panel" class="side-panel">
+  <div class="cp-head"><span>Settings</span><button class="sp-close" data-close="settings-panel" title="Close (Y)">&#10005;</button></div>
+  <div class="cp-label">Fingers</div>
+  <button class="sp-btn" id="st-gun"></button>
+  <button class="sp-btn" id="st-pinch"></button>
+  <div class="cp-row"><span>Pinch sensitivity</span><input type="range" id="st-pinch-sens" min="0.5" max="2" step="0.1" /></div>
+  <div class="cp-hint" id="st-pinch-hint"></div>
+  <div class="cp-label">Tracking</div>
+  <button class="sp-btn" id="st-hold"></button>
+  <button class="sp-btn" id="st-expr"></button>
+  <button class="sp-btn" id="st-skel"></button>
+  <div class="cp-label">Graphics</div>
+  <button class="sp-btn" id="st-shadows"></button>
+  <button class="sp-btn" id="st-fast"></button>
+  <button class="sp-btn" id="st-reset">Reset settings</button>
+  <div class="cp-hint">Press Y or Esc to close</div>
 </div>
 
 <div id="voice-panel" class="side-panel">
@@ -646,6 +665,16 @@ const L = {
 // Pinch thumb to index and the avatar follows you around the room; let go and
 // it stays where you left it.
 // ---------------------------------------------------------------------------
+// Settings (Y): read early, since tracking and the game loop use them.
+const SETTINGS_KEY = "bodyPlaygroundSettings";
+const SETTINGS_DEFAULT = { fingerGun: true, pinchTurn: true, pinchSens: 1, hold: true, shadows: true, fast: false };
+var settings = { ...SETTINGS_DEFAULT };
+try {
+  const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+  for (const k of Object.keys(SETTINGS_DEFAULT)) if (typeof saved[k] === typeof SETTINGS_DEFAULT[k]) settings[k] = saved[k];
+  settings.pinchSens = Math.min(Math.max(+settings.pinchSens || 1, 0.5), 2);
+} catch (e) { /* private mode */ }
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* private mode */ } }
 const WALK_KEY = "bodyPlaygroundWalk";
 const WALK_FRAME_WIDTH = 3.7;    // metres the camera frame spans, roughly
 const WALK_REF_DISTANCE = 2.5;   // how far back you usually stand
@@ -760,8 +789,8 @@ const SEGMENTS = [
 // alpha: a stream with a see-through background needs a canvas that can be
 // transparent. With a scene background set it still renders fully opaque.
 const renderer = new THREE.WebGLRenderer({ canvas: gameCanvas, antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
+renderer.setPixelRatio(settings.fast ? 1 : Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = settings.shadows;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x121622);
@@ -2277,6 +2306,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "w" || e.key === "W") toggleWalk();
   else if (e.key === "i" || e.key === "I") toggleSidePanel("insert-panel");
   else if (e.key === "v" || e.key === "V") toggleSidePanel("voice-panel");
+  else if (e.key === "y" || e.key === "Y") toggleSidePanel("settings-panel");
   else if (e.key === "h" || e.key === "H") setCleanView(!cleanView);
   else if (e.key === "l" || e.key === "L") setSkeletonShown(document.body.classList.contains("no-skel"));
   else if (e.key === "f" || e.key === "F") toggleFacecam();
@@ -3439,7 +3469,7 @@ function conditionLandmarks(raw, vis, dt) {
 
   if (!smoothed) smoothed = raw.map((p) => p.clone());
   for (let i = 0; i < raw.length; i++) filterFor(i).filter(raw[i], dt, smoothed[i]);
-  if (!params.has("nohold")) holdStill(smoothed, dt);
+  if (!params.has("nohold") && settings.hold) holdStill(smoothed, dt);
   return smoothed;
 }
 
@@ -5227,7 +5257,7 @@ function updateBlaster(dt) {
   } else if (flashLight.intensity) { flashLight.intensity = 0; flash.visible = false; }
   if (!blaster.held) return;
   // Finger-gun with the hand holding it: fire, ~3 shots a second while held.
-  if (firstP.gun.right && blaster.cool <= 0 && fireBlaster()) blaster.cool = weaponOf(blaster.kind).autoCool;
+  if (settings.fingerGun && firstP.gun.right && blaster.cool <= 0 && fireBlaster()) blaster.cool = weaponOf(blaster.kind).autoCool;
   const hand = hands[1].mesh.position;
   _bWr.copy(hand);
   if (smoothed) _bDir.subVectors(smoothed[L.R_WRIST], smoothed[L.R_ELBOW]);
@@ -5297,7 +5327,7 @@ function editKey(e) {
 // ---------------------------------------------------------------------------
 // Side panels (Insert, Voice, Stream) — one open at a time, Avatar included
 // ---------------------------------------------------------------------------
-const SIDE_PANELS = ["insert-panel", "voice-panel", "stream-panel", "paint-panel"];
+const SIDE_PANELS = ["insert-panel", "voice-panel", "stream-panel", "paint-panel", "settings-panel"];
 function closeSidePanels() {
   for (const id of SIDE_PANELS) document.getElementById(id).classList.remove("open");
   document.body.classList.remove("placing");
@@ -5315,6 +5345,42 @@ function toggleSidePanel(id) {
 for (const b of document.querySelectorAll(".sp-close")) b.addEventListener("click", closeSidePanels);
 document.getElementById("insert-btn").addEventListener("click", () => toggleSidePanel("insert-panel"));
 document.getElementById("voice-btn").addEventListener("click", () => toggleSidePanel("voice-panel"));
+document.getElementById("settings-btn").addEventListener("click", (e) => { e.currentTarget.blur(); toggleSidePanel("settings-panel"); });
+
+// ---------------------------------------------------------------------------
+// Settings panel (Y)
+// ---------------------------------------------------------------------------
+const stEl = (id) => document.getElementById(id);
+function applyGraphics() {
+  renderer.setPixelRatio(settings.fast ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  if (renderer.shadowMap.enabled !== settings.shadows) {
+    renderer.shadowMap.enabled = settings.shadows;
+    scene.traverse((o) => { const m = o.material; if (m) for (const mm of Array.isArray(m) ? m : [m]) mm.needsUpdate = true; });
+  }
+}
+function syncSettingsUI() {
+  const onOff = (v) => (v ? "On" : "Off");
+  stEl("st-gun").textContent = `Finger-gun shoots: ${onOff(settings.fingerGun)}`;
+  stEl("st-pinch").textContent = `Pinch to turn (first person): ${onOff(settings.pinchTurn)}`;
+  stEl("st-pinch-sens").value = settings.pinchSens;
+  stEl("st-pinch-hint").textContent = `Fingers count as pinched within ${Math.round(PINCH_ON_M * settings.pinchSens * 100)} cm` +
+    (settings.pinchSens > 1.2 ? " (easier)" : settings.pinchSens < 0.8 ? " (stricter)" : "");
+  stEl("st-hold").textContent = `Hold still when you're still (no jitter): ${onOff(settings.hold)}`;
+  stEl("st-expr").textContent = `Copy my face expressions: ${onOff(auto.on)}`;
+  stEl("st-skel").textContent = `Tracking skeleton in the corner: ${onOff(!document.body.classList.contains("no-skel"))}`;
+  stEl("st-shadows").textContent = `Shadows: ${onOff(settings.shadows)}`;
+  stEl("st-fast").textContent = `Resolution: ${settings.fast ? "Fast (lower)" : "Sharp"}`;
+}
+const flip = (key) => () => { settings[key] = !settings[key]; saveSettings(); applyGraphics(); syncSettingsUI(); };
+stEl("st-gun").addEventListener("click", flip("fingerGun"));
+stEl("st-pinch").addEventListener("click", flip("pinchTurn"));
+stEl("st-hold").addEventListener("click", flip("hold"));
+stEl("st-shadows").addEventListener("click", flip("shadows"));
+stEl("st-fast").addEventListener("click", flip("fast"));
+stEl("st-pinch-sens").addEventListener("input", (e) => { settings.pinchSens = +e.target.value; saveSettings(); syncSettingsUI(); });
+stEl("st-skel").addEventListener("click", () => { setSkeletonShown(document.body.classList.contains("no-skel")); syncSettingsUI(); });
+stEl("st-reset").addEventListener("click", () => { Object.assign(settings, SETTINGS_DEFAULT); saveSettings(); applyGraphics(); syncSettingsUI(); });
 document.getElementById("stream-btn").addEventListener("click", () => toggleSidePanel("stream-panel"));
 
 const stPhones = document.getElementById("st-phones"), stPhonesColor = document.getElementById("st-phones-color");
@@ -5488,7 +5554,7 @@ function readPinches(result, gunRight, crop) {
     let pinched = false;
     if (w && w[4] && w[8]) {
       const gap = Math.hypot(w[4].x - w[8].x, w[4].y - w[8].y, w[4].z - w[8].z);
-      pinched = was ? gap < PINCH_OFF_M : gap < PINCH_ON_M;
+      pinched = was ? gap < PINCH_OFF_M * settings.pinchSens : gap < PINCH_ON_M * settings.pinchSens;
     } else if (h) {
       const size = Math.hypot(h[0].x - h[9].x, h[0].y - h[9].y);
       if (size < 0.02) continue;
@@ -5599,7 +5665,8 @@ function firstPersonFrame(dt) {
   // Mirror the picture, like the rest of the game: your right hand on the right.
   gameCanvas.style.transform = first ? "scaleX(-1)" : "";
   if (!first) return;
-  const { pinch, keys } = firstP;
+  const { keys } = firstP;
+  const pinch = settings.pinchTurn ? firstP.pinch : { left: false, right: false };
   if (pinch.left && pinch.right) {
     firstP.both += dt;
     if (firstP.both > 0.25) firstP.yaw *= 1 - kOf(dt, 0.15);   // both: back to forward
@@ -6041,12 +6108,18 @@ fpSens.addEventListener("input", () => {
   exprSens = +fpSens.value; fpSensVal.textContent = exprSens;
   try { localStorage.setItem(SENS_KEY, String(exprSens)); } catch (e) { /* private mode */ }
 });
+stEl("st-expr").addEventListener("click", () => {
+  fpAuto.checked = !auto.on;
+  fpAuto.dispatchEvent(new Event("change"));
+  syncSettingsUI();
+});
 fpAuto.addEventListener("change", () => {
   auto.on = fpAuto.checked;
   try { localStorage.setItem(AUTO_KEY, auto.on ? "1" : "0"); } catch (e) { /* private mode */ }
   syncAutoUI();
 });
 syncAutoUI();
+syncSettingsUI();   // here: it reads values set up further up the page than the panel code
 
 // ---------------------------------------------------------------------------
 // Playing together — rooms, voice chat, and each other's avatars
@@ -7407,6 +7480,31 @@ async function selftestV24() {
   toggleBlaster();
   if (blaster.held || !rackGuns.every((m) => m.visible)) throw new Error("weapon didn't go back");
   out.weapons = weaponShots;
+
+  // Settings (Y): opens, finger settings switch the gestures off, saved.
+  {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "y" }));
+    if (!stEl("settings-panel").classList.contains("open")) throw new Error("Y didn't open settings");
+    stEl("st-gun").click();
+    if (settings.fingerGun) throw new Error("finger-gun setting didn't switch off");
+    toggleBlaster();
+    firstP.gun.right = true; blaster.cool = 0;
+    const n0 = blaster.shots.length;
+    updateBlaster(1 / 60);
+    const firedAnyway = blaster.shots.length !== n0;
+    firstP.gun.right = false;
+    toggleBlaster();
+    stEl("st-gun").click();
+    if (firedAnyway) throw new Error("finger-gun fired with it switched off");
+    if (!JSON.parse(localStorage.getItem(SETTINGS_KEY)).fingerGun) throw new Error("settings not saved");
+    stEl("st-shadows").click();
+    const shadowsOff = !renderer.shadowMap.enabled;
+    stEl("st-shadows").click();
+    if (!shadowsOff || !renderer.shadowMap.enabled) throw new Error("shadow setting didn't apply");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "y" }));
+    if (stEl("settings-panel").classList.contains("open")) throw new Error("Y didn't close settings");
+    out.settings = true;
+  }
 
   // Clothes: each choice adds cloth over the right tubes, boots beat pants on
   // the shins, the hoodie has a hood, junk from friends is ignored.
